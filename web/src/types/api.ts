@@ -127,6 +127,7 @@ export type InventoryAlerts = {
 
 export type SalesSummary = {
   total_revenue: DecimalString
+  total_profit: DecimalString
   total_quantity: number
   sales_count: number
   average_check: DecimalString
@@ -135,6 +136,7 @@ export type SalesSummary = {
 export type SalesByDay = {
   date: string
   revenue: DecimalString
+  profit: DecimalString
   quantity: number
   sales_count: number
   average_check: DecimalString
@@ -142,7 +144,18 @@ export type SalesByDay = {
 
 export type SalesByProduct = {
   product_id: number
+  category: string
   revenue: DecimalString
+  profit: DecimalString
+  quantity: number
+  sales_count: number
+  average_check: DecimalString
+}
+
+export type SalesByCategory = {
+  category: string
+  revenue: DecimalString
+  profit: DecimalString
   quantity: number
   sales_count: number
   average_check: DecimalString
@@ -152,12 +165,17 @@ export type SalesAnalytics = {
   summary: SalesSummary
   by_day: SalesByDay[]
   by_product: SalesByProduct[]
+  by_category: SalesByCategory[]
 }
+
+export type SalesAnalyticsScope = 'store' | 'all'
 
 export type SalesAnalyticsParams = {
   date_from?: string
   date_to?: string
   product_id?: number
+  category?: string
+  scope?: SalesAnalyticsScope
 }
 
 export type ErrorResponse = {

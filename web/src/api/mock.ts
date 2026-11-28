@@ -100,31 +100,70 @@ const alerts: InventoryAlerts = {
 }
 
 const salesAnalytics = (params: SalesAnalyticsParams = {}): SalesAnalytics => {
+  const money = (value: number) => `${value.toFixed(2)}`
   const rows = products
+    .filter((product) => params.category === undefined || product.category === params.category)
     .filter((product) => params.product_id === undefined || product.id === params.product_id)
-    .map((product, index) => ({
-      product_id: product.id,
-      revenue: `${(index + 2) * 450}.00`,
-      quantity: (index + 2) * 9,
-      sales_count: (index + 2) * 3,
-      average_check: '150.00',
-    }))
+    .map((product, index) => {
+      const price = Number(prices.find((row) => row.product_id === product.id)?.current_price ?? 150)
+      const quantity = (index + 2) * 9
+      const salesCount = (index + 2) * 3
+      const revenue = price * quantity
+      const profit = (price - Number(product.base_cost)) * quantity
+      return {
+        product_id: product.id,
+        category: product.category,
+        revenue: money(revenue),
+        profit: money(profit),
+        quantity,
+        sales_count: salesCount,
+        average_check: money(revenue / salesCount),
+      }
+    })
   const totalRevenue = rows.reduce((sum, row) => sum + Number(row.revenue), 0)
+  const totalProfit = rows.reduce((sum, row) => sum + Number(row.profit), 0)
   const totalQuantity = rows.reduce((sum, row) => sum + row.quantity, 0)
   const salesCount = rows.reduce((sum, row) => sum + row.sales_count, 0)
+  const categoryTotals: Record<string, { revenue: number; profit: number; quantity: number; sales_count: number }> = {}
+  for (const row of rows) {
+    const totals = categoryTotals[row.category] ?? { revenue: 0, profit: 0, quantity: 0, sales_count: 0 }
+    totals.revenue += Number(row.revenue)
+    totals.profit += Number(row.profit)
+    totals.quantity += row.quantity
+    totals.sales_count += row.sales_count
+    categoryTotals[row.category] = totals
+  }
+  const byCategory = Object.entries(categoryTotals).map(([category, totals]) => ({
+    category,
+    revenue: money(totals.revenue),
+    profit: money(totals.profit),
+    quantity: totals.quantity,
+    sales_count: totals.sales_count,
+    average_check: money(totals.revenue / totals.sales_count),
+  }))
+  const dayShares = [0.25, 0.35, 0.4]
+  const byDay = dayShares.map((share, index) => ({
+    date: addDays(index - 2),
+    revenue: money(totalRevenue * share),
+    profit: money(totalProfit * share),
+    quantity: Math.round(totalQuantity * share),
+    sales_count: Math.round(salesCount * share),
+    average_check:
+      salesCount > 0
+        ? money((totalRevenue * share) / Math.round(salesCount * share))
+        : '0.00',
+  }))
   return {
     summary: {
-      total_revenue: `${totalRevenue.toFixed(2)}`,
+      total_revenue: money(totalRevenue),
+      total_profit: money(totalProfit),
       total_quantity: totalQuantity,
       sales_count: salesCount,
-      average_check: salesCount > 0 ? `${(totalRevenue / salesCount).toFixed(2)}` : '0.00',
+      average_check: salesCount > 0 ? money(totalRevenue / salesCount) : '0.00',
     },
-    by_day: [
-      { date: addDays(-2), revenue: '900.00', quantity: 18, sales_count: 6, average_check: '150.00' },
-      { date: addDays(-1), revenue: '1350.00', quantity: 27, sales_count: 9, average_check: '150.00' },
-      { date: addDays(0), revenue: '1800.00', quantity: 36, sales_count: 12, average_check: '150.00' },
-    ],
+    by_day: byDay,
     by_product: rows,
+    by_category: byCategory,
   }
 }
 
