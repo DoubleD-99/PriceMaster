@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import httpx
 from openai import APIError
 from sqlalchemy import select
 
@@ -241,7 +242,11 @@ async def test_generate_uses_pipeline_and_mock_agent(
 async def test_generate_rate_limit_returns_503(auth_client, shop, monkeypatch) -> None:
     class RateLimit(APIError):
         def __init__(self) -> None:
-            super().__init__("rate limit", request=None, body=None)
+            super().__init__(
+                "rate limit",
+                request=httpx.Request("POST", "http://test/v1/chat/completions"),
+                body=None,
+            )
             self.status_code = 429
 
     async def fake_analyze(
