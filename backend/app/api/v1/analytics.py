@@ -1,10 +1,11 @@
 """Аналитика - GET /analytics/sales."""
 
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Query
 
-from backend.app.api.deps import DbDep, StoreDep
+from backend.app.api.deps import DbDep, StoreDep, UserDep
 from backend.app.api.errors import ApiError
 from backend.app.schemas import ErrorResponse, SalesAnalyticsOut
 from backend.app.services import analytics as service
@@ -15,10 +16,11 @@ router = APIRouter(tags=["Аналитика"])
 @router.get(
     "/analytics/sales",
     response_model=SalesAnalyticsOut,
-    summary="Агрегация продаж магазина",
+    summary="Агрегация продаж",
     description=(
-        "Возвращает суммарные показатели, продажи по дням и по товарам "
-        "для выбранного магазина (X-Store-ID)."
+        "Возвращает выручку, прибыль, продажи по дням, товарам и категориям. "
+        "scope=store — выбранный магазин (X-Store-ID), scope=all — все магазины "
+        "из токена."
     ),
     responses={
         400: {"model": ErrorResponse, "description": "Некорректные параметры запроса"},
@@ -28,6 +30,7 @@ router = APIRouter(tags=["Аналитика"])
 )
 async def get_sales_analytics(
     db: DbDep,
+    user: UserDep,
     store_id: StoreDep,
     date_from: date | None = Query(  # noqa: B008
         default=None, description="Начало периода (YYYY-MM-DD, включительно)"
@@ -36,6 +39,13 @@ async def get_sales_analytics(
         default=None, description="Конец периода (YYYY-MM-DD, включительно)"
     ),
     product_id: int | None = Query(default=None, description="Фильтр по товару"),
+    category: str | None = Query(
+        default=None, description="Фильтр по категории товара"
+    ),
+    scope: Literal["store", "all"] = Query(
+        default="store",
+        description="store — текущий магазин, all — все магазины из токена",
+    ),
 ) -> SalesAnalyticsOut:
     if date_from and date_to and date_from > date_to:
         raise ApiError(
@@ -46,8 +56,11 @@ async def get_sales_analytics(
     result = await service.get_sales_analytics(
         db,
         store_id=store_id,
+        store_ids=user.store_ids,
+        scope=scope,
         date_from=date_from,
         date_to=date_to,
         product_id=product_id,
+        category=category,
     )
     return SalesAnalyticsOut.model_validate(result)
