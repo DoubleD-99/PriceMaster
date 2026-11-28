@@ -14,6 +14,7 @@ import { Alert } from '../components/ui/Alert'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
+import { ProductSearchPicker } from '../components/ui/ProductSearchPicker'
 import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
 import { addDaysISO, formatDate, formatQuantity, todayISO } from '../utils/format'
@@ -22,6 +23,45 @@ import type { InventoryItem, Product } from '../types/api'
 type Operation = 'receiving' | 'write_off'
 
 const WRITE_OFF_REASONS = ['Порча', 'Истечение срока', 'Ошибка приёмки', 'Другое']
+
+function QuantityStepper({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  function change(delta: number) {
+    const base = Number(value)
+    const next = (Number.isInteger(base) ? base : 0) + delta
+    onChange(String(Math.max(1, next)))
+  }
+
+  return (
+    <span className="stepper stepper--end">
+      <Input
+        className="stepper__input"
+        type="number"
+        min={1}
+        step={1}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        required
+      />
+      <button
+        type="button"
+        className="stepper__btn"
+        aria-label="Уменьшить количество"
+        disabled={Number(value) <= 1}
+        onClick={() => change(-1)}
+      >
+        −
+      </button>
+      <button
+        type="button"
+        className="stepper__btn"
+        aria-label="Увеличить количество"
+        onClick={() => change(1)}
+      >
+        +
+      </button>
+    </span>
+  )
+}
 
 export function InventoryScreen() {
   const [searchParams] = useSearchParams()
@@ -46,10 +86,12 @@ export function InventoryScreen() {
 
   useEffect(() => {
     listProducts()
-      .then((rows) => setProducts(rows))
+      .then((rows) => {
+        setProducts(rows)
+      })
       .catch((err: unknown) => setError(getErrorMessage(err)))
       .finally(() => setLoading(false))
-  }, [])
+  }, [productId])
 
   useEffect(() => {
     if (barcodeParam === null) return
@@ -73,15 +115,8 @@ export function InventoryScreen() {
     }
   }, [productId, refreshKey])
 
+
   const selectedProduct = products.find((row) => String(row.id) === productId)
-  const productOptions = [
-    { value: '', label: 'Выберите товар' },
-    ...products.map((product) => ({
-      value: String(product.id),
-      label: product.name,
-      helper: `#${product.id}`,
-    })),
-  ]
   const reasonOptions = [
     ...WRITE_OFF_REASONS.map((item) => ({ value: item, label: item })),
     ...(WRITE_OFF_REASONS.includes(reason) ? [] : [{ value: reason, label: reason }]),
@@ -163,19 +198,24 @@ export function InventoryScreen() {
 
   return (
     <>
-      <Card title="Складские операции">
+      <div className="page-header">
+        <div>
+          <h1>Складские операции</h1>
+        </div>
+      </div>
+      <Card>
         {loading && <Spinner label="Загрузка каталога…" />}
-        <div className="field">
+        <div className="field field--full">
           <span className="field__label">Товар</span>
-          <Select
+          <ProductSearchPicker
             label="Товар"
+            products={products}
             value={productId}
-            fullWidth
-            options={productOptions}
             onChange={(next) => {
               setProductId(next)
               setExpiryTouched(false)
             }}
+            placeholder="Поиск"
           />
         </div>
         {barcodeParam !== null && (
@@ -217,18 +257,11 @@ export function InventoryScreen() {
         </div>
         {operation === 'receiving' ? (
           <form className="stack" onSubmit={handleReceiving}>
-            <label className="field">
-              <span className="field__label">Количество, шт.</span>
-              <Input
-                type="number"
-                min={1}
-                step={1}
-                value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
-                required
-              />
-            </label>
             <div className="form-grid">
+              <label className="field">
+                <span className="field__label">Количество, шт.</span>
+                <QuantityStepper value={quantity} onChange={setQuantity} />
+              </label>
               <label className="field">
                 <span className="field__label">Дата партии</span>
                 <Input
@@ -251,32 +284,27 @@ export function InventoryScreen() {
                 />
               </label>
             </div>
-            <Button type="submit" disabled={busy}>
+            <Button className="btn--highlight" type="submit" disabled={busy}>
               {busy ? 'Отправка…' : 'Принять партию'}
             </Button>
           </form>
         ) : (
           <form className="stack" onSubmit={handleWriteOff}>
-            <label className="field">
-              <span className="field__label">Количество, шт.</span>
-              <Input
-                type="number"
-                min={1}
-                step={1}
-                value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
-                required
-              />
-            </label>
-            <div className="field">
-              <span className="field__label">Причина</span>
-              <Select
-                label="Причина"
-                value={reason}
-                fullWidth
-                options={reasonOptions}
-                onChange={setReason}
-              />
+            <div className="form-grid">
+              <label className="field">
+                <span className="field__label">Количество, шт.</span>
+                <QuantityStepper value={quantity} onChange={setQuantity} />
+              </label>
+              <div className="field">
+                <span className="field__label">Причина</span>
+                <Select
+                  label="Причина"
+                  value={reason}
+                  fullWidth
+                  options={reasonOptions}
+                  onChange={setReason}
+                />
+              </div>
             </div>
             {!WRITE_OFF_REASONS.includes(reason) && (
               <label className="field">

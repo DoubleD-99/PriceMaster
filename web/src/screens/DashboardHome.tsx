@@ -97,10 +97,10 @@ export function DashboardHome() {
       <div className="page-header">
         <div>
           <h1>Дашборд</h1>
-          <p className="muted">Ключевые показатели и сигналы выбранного магазина</p>
         </div>
         <div className="row">
           <Button
+            className="btn--highlight"
             onClick={() => {
               setLoading(true)
               setRefreshKey((key) => key + 1)

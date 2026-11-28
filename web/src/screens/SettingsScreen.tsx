@@ -24,19 +24,26 @@ export function SettingsScreen() {
   const current = stores.find((store) => store.id === storeId)
 
   return (
-    <Card title="Настройки">
-      <p>
-        Текущий магазин: <strong>{current?.name ?? `№${storeId}`}</strong>
-      </p>
-      {current && (
-        <p className="muted">
-          {current.city}, {current.address}
-        </p>
-      )}
-      {error && <Alert type="error">{error}</Alert>}
-      <div className="row">
-        <Button onClick={() => navigate('/select-store')}>Сменить магазин</Button>
+    <>
+      <div className="page-header">
+        <div>
+          <h1>Настройки</h1>
+        </div>
       </div>
-    </Card>
+      <Card>
+        <p>
+          Текущий магазин: <strong>{current?.name ?? `№${storeId}`}</strong>
+        </p>
+        {current && (
+          <p className="muted">
+            {current.city}, {current.address}
+          </p>
+        )}
+        {error && <Alert type="error">{error}</Alert>}
+        <div className="row">
+          <Button onClick={() => navigate('/select-store')}>Сменить магазин</Button>
+        </div>
+      </Card>
+    </>
   )
 }
