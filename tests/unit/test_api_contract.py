@@ -1,6 +1,7 @@
-"""Контракт HTTP API для параллельной разработки (SDD §6.4–6.5)."""
+"""Контракт HTTP API для параллельной разработки (SDD §6.4–6.6)."""
 
 from decimal import Decimal
+from typing import get_args
 
 from backend.app.main import app
 from backend.app.schemas import (
@@ -9,6 +10,7 @@ from backend.app.schemas import (
     ProductOut,
     RecommendationGenerateRequest,
     RecommendationOut,
+    SalesAnalyticsOut,
 )
 
 
@@ -57,6 +59,23 @@ def test_recommendation_contract_fields() -> None:
 def test_alert_and_error_contract_fields() -> None:
     assert set(InventoryAlertsOut.model_fields) == {"expiring_soon", "low_stock"}
     assert set(ErrorResponse.model_fields) == {"error_code", "message", "details"}
+
+
+def test_sales_analytics_contract_fields() -> None:
+    assert set(SalesAnalyticsOut.model_fields) == {
+        "summary",
+        "by_day",
+        "by_product",
+        "by_category",
+    }
+    assert (
+        "total_profit"
+        in SalesAnalyticsOut.model_fields["summary"].annotation.model_fields
+    )
+    day_model = get_args(SalesAnalyticsOut.model_fields["by_day"].annotation)[0]
+    product_model = get_args(SalesAnalyticsOut.model_fields["by_product"].annotation)[0]
+    assert "profit" in day_model.model_fields
+    assert "category" in product_model.model_fields
 
 
 def test_openapi_matches_runtime_header_and_error_contract() -> None:

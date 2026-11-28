@@ -14,8 +14,18 @@ import {
 import { Alert } from '../components/ui/Alert'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
+import { Input } from '../components/ui/Input'
+import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
-import { formatDate, formatDateTime, formatMoney, formatQuantity, toNumber } from '../utils/format'
+import {
+  addDaysISO,
+  formatDate,
+  formatDateTime,
+  formatMoney,
+  formatQuantity,
+  todayISO,
+  toNumber,
+} from '../utils/format'
 import { ACTION_LABELS } from '../utils/recommendations'
 import {
   Area,
@@ -44,6 +54,40 @@ const TOOLTIP_CONTENT_STYLE = {
 }
 const TOOLTIP_TEXT_STYLE = { color: '#0b1026' }
 const TOOLTIP_VALUE_STYLE = { color: '#2563eb', fontWeight: 600 }
+const WEEKDAYS = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'] as const
+
+function weekdayShort(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (match === null) return ''
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  if (Number.isNaN(date.getTime())) return ''
+  return WEEKDAYS[date.getDay()]
+}
+
+function dayLabel(value: string): string {
+  return `${value.slice(8, 10)}.${value.slice(5, 7)}`
+}
+
+function dayTickInterval(length: number): number {
+  if (length <= 14) return 0
+  if (length <= 30) return 0
+  if (length <= 60) return 1
+  if (length <= 120) return 2
+  return Math.ceil(length / 24) - 1
+}
+
+type PeriodKey = 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom'
+const PERIODS: { value: Exclude<PeriodKey, 'custom'>; label: string; days: number }[] = [
+  { value: 'day', label: 'День', days: 1 },
+  { value: 'week', label: 'Неделя', days: 7 },
+  { value: 'month', label: 'Месяц', days: 30 },
+  { value: 'quarter', label: 'Квартал', days: 90 },
+  { value: 'year', label: 'Год', days: 365 },
+]
+
+function periodRange(days: number) {
+  return { from: addDaysISO(-(days - 1)), to: todayISO() }
+}
 
 function formatTooltipValue(value: unknown, name: unknown) {
   return [
@@ -69,6 +113,9 @@ export function ProductCardScreen() {
   const [recommendationsLoading, setRecommendationsLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [period, setPeriod] = useState<PeriodKey>('month')
+  const [dateFrom, setDateFrom] = useState(() => periodRange(30).from)
+  const [dateTo, setDateTo] = useState(() => periodRange(30).to)
 
   const id = Number(productId)
 
@@ -129,21 +176,99 @@ export function ProductCardScreen() {
     }
   }
 
+  function selectPeriod(value: string) {
+    if (value === 'custom') {
+      setPeriod('custom')
+      return
+    }
+    const preset = PERIODS.find((item) => item.value === value)
+    if (preset === undefined) return
+    const range = periodRange(preset.days)
+    setPeriod(preset.value)
+    setDateFrom(range.from)
+    setDateTo(range.to)
+  }
+
+  function resetPeriod() {
+    const range = periodRange(30)
+    setPeriod('month')
+    setDateFrom(range.from)
+    setDateTo(range.to)
+  }
+
   if (!Number.isInteger(id) || id < 1) {
     return <Alert type="error">Некорректный идентификатор товара.</Alert>
   }
   if (loading) return <Spinner label="Загрузка карточки товара…" />
 
   const totalQuantity = inventory.reduce((sum, row) => sum + row.quantity, 0)
-  const chartData = (sales?.by_day ?? []).map((row) => ({
-    date: row.date.slice(5),
-    revenue: toNumber(row.revenue),
-    quantity: row.quantity,
-  }))
-  const priceChartData = [...priceHistory].reverse().map((row) => ({
-    date: row.changed_at.slice(5, 10),
-    price: toNumber(row.new_price),
-  }))
+  const inPeriod = (value: string) =>
+    (dateFrom === '' || value >= dateFrom) && (dateTo === '' || value <= dateTo)
+  const rawChartData = (sales?.by_day ?? [])
+    .filter((row) => inPeriod(row.date))
+    .map((row) => ({
+      date: dayLabel(row.date),
+      fullDate: row.date,
+      weekday: weekdayShort(row.date),
+      revenue: toNumber(row.revenue),
+      quantity: row.quantity,
+    }))
+  const chartData =
+    rawChartData.length <= 30
+      ? rawChartData
+      : Array.from({ length: 30 }, (_, bucketIndex) => {
+          const start = Math.floor((bucketIndex * rawChartData.length) / 30)
+          const end = Math.floor(((bucketIndex + 1) * rawChartData.length) / 30)
+          const bucket = rawChartData.slice(start, Math.max(end, start + 1))
+          const peak = bucket.reduce((best, row) => (row.revenue > best.revenue ? row : best), bucket[0])
+          return peak
+        })
+  const priceChartData = priceHistory
+    .filter((row) => inPeriod(row.changed_at.slice(0, 10)))
+    .reverse()
+    .map((row) => {
+      const fullDate = row.changed_at.slice(0, 10)
+      return {
+        date: dayLabel(fullDate),
+        fullDate,
+        weekday: weekdayShort(fullDate),
+        price: toNumber(row.new_price),
+      }
+    })
+
+  const salesDayInterval = dayTickInterval(chartData.length)
+  function renderDayTick({ x = 0, y = 0, index = 0 }: { x?: number | string; y?: number | string; index?: number }) {
+    const row = chartData[index]
+    if (row === undefined) return <g />
+    return (
+      <g transform={`translate(${Number(x)},${Number(y) + 10})`}>
+        <title>{formatDate(row.fullDate)}</title>
+        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={12}>
+          {row.date}
+        </text>
+        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={11}>
+          {row.weekday}
+        </text>
+      </g>
+    )
+  }
+
+  const priceDayInterval = dayTickInterval(priceChartData.length)
+  function renderPriceDayTick({ x = 0, y = 0, index = 0 }: { x?: number | string; y?: number | string; index?: number }) {
+    const row = priceChartData[index]
+    if (row === undefined) return <g />
+    return (
+      <g transform={`translate(${Number(x)},${Number(y) + 10})`}>
+        <title>{formatDate(row.fullDate)}</title>
+        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={12}>
+          {row.date}
+        </text>
+        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={11}>
+          {row.weekday}
+        </text>
+      </g>
+    )
+  }
 
   return (
     <>
@@ -157,18 +282,20 @@ export function ProductCardScreen() {
         </div>
         <div className="row">
           <Button
+            className="btn--highlight"
             variant="ghost"
             onClick={() => navigate(`/inventory?product_id=${id}&operation=receiving`)}
           >
             Приёмка
           </Button>
           <Button
+            className="btn--highlight"
             variant="ghost"
             onClick={() => navigate(`/inventory?product_id=${id}&operation=write_off`)}
           >
             Списание
           </Button>
-          <Button onClick={() => void handleAnalyze()} disabled={busy}>
+          <Button className="btn--highlight" onClick={() => void handleAnalyze()} disabled={busy}>
             {busy ? 'Анализ…' : 'Анализ товара'}
           </Button>
         </div>
@@ -196,15 +323,67 @@ export function ProductCardScreen() {
           <strong className="kpi-value">{product?.shelf_life_days ?? 0} дн.</strong>
         </Card>
       </div>
+      <Card>
+        <div className="filters-grid">
+          <div className="field">
+            <span className="field__label">Период</span>
+            <Select
+              label="Период графиков"
+              value={period}
+              fullWidth
+              options={[
+                ...PERIODS.map((item) => ({ value: item.value, label: item.label })),
+                { value: 'custom', label: 'Произвольный' },
+              ]}
+              onChange={selectPeriod}
+            />
+          </div>
+          <label className="field">
+            <span className="field__label">Дата от</span>
+            <Input
+              type="date"
+              value={dateFrom}
+              onChange={(event) => {
+                setPeriod('custom')
+                setDateFrom(event.target.value)
+              }}
+            />
+          </label>
+          <label className="field">
+            <span className="field__label">Дата до</span>
+            <Input
+              type="date"
+              value={dateTo}
+              onChange={(event) => {
+                setPeriod('custom')
+                setDateTo(event.target.value)
+              }}
+            />
+          </label>
+          <div className="field field--action">
+            <Button variant="ghost" className="btn--highlight" onClick={resetPeriod}>
+              Сбросить
+            </Button>
+          </div>
+        </div>
+      </Card>
       <Card title="График продаж">
         {chartData.length === 0 ? (
           <p className="muted">Продаж за выбранный период нет.</p>
         ) : (
           <div className="chart">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -24, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
-                <XAxis dataKey="date" tick={{ fill: '#9aa0c3', fontSize: 12 }} />
+                <XAxis
+                  dataKey="date"
+                  tick={renderDayTick}
+                  tickLine={false}
+                  axisLine={false}
+                  height={48}
+                  tickMargin={8}
+                  interval={salesDayInterval}
+                />
                 <YAxis tick={{ fill: '#9aa0c3', fontSize: 12 }} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}
@@ -230,9 +409,17 @@ export function ProductCardScreen() {
         ) : (
           <div className="chart">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={priceChartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+              <AreaChart data={priceChartData} margin={{ top: 8, right: 8, left: -24, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
-                <XAxis dataKey="date" tick={{ fill: '#9aa0c3', fontSize: 12 }} />
+                <XAxis
+                  dataKey="date"
+                  tick={renderPriceDayTick}
+                  tickLine={false}
+                  axisLine={false}
+                  height={48}
+                  tickMargin={8}
+                  interval={priceDayInterval}
+                />
                 <YAxis tick={{ fill: '#9aa0c3', fontSize: 12 }} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}

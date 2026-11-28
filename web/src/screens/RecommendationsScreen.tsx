@@ -125,7 +125,6 @@ export function RecommendationsScreen() {
       <div className="page-header">
         <div>
           <h1>Рекомендации</h1>
-          <p className="muted">Предложения агента требуют подтверждения владельца</p>
         </div>
         <div className="row">
           <div className="field">
@@ -170,7 +169,7 @@ export function RecommendationsScreen() {
             </span>
           </div>
           <div className="field field--action">
-            <Button onClick={() => void handleGenerate()} disabled={busy}>
+            <Button className="btn--highlight" onClick={() => void handleGenerate()} disabled={busy}>
               {busy ? 'Анализ...' : 'Анализ'}
             </Button>
           </div>

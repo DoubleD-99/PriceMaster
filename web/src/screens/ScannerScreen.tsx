@@ -82,39 +82,46 @@ export function ScannerScreen() {
   }
 
   return (
-    <Card title="Сканер штрих-кодов">
-      <p className="muted">
-        Наведите камеру на штрих-код или введите его вручную. После поиска откроется карточка товара.
-      </p>
-      <div id="scanner" ref={scannerRef} />
-      {cameraError && <Alert type="warning">{cameraError}</Alert>}
-      <form className="stack" onSubmit={handleSubmit}>
-        <label className="field">
-          <span className="field__label">Штрих-код вручную</span>
-          <Input
-            value={manualCode}
-            onChange={(event) => setManualCode(event.target.value)}
-            placeholder="Например, 4600000000001"
-            inputMode="numeric"
-          />
-        </label>
-        <Button type="submit" disabled={busy || manualCode.trim() === ''}>
-          {busy ? 'Поиск…' : 'Найти товар'}
-        </Button>
-      </form>
-      {busy && <Spinner label="Поиск товара…" />}
-      {error && <Alert type="error">{error}</Alert>}
-      {notFoundCode !== null && (
-        <Alert type="warning">
-          Товар с кодом {notFoundCode} не найден. Можно оформить приёмку вручную.
-          <Button
-            variant="ghost"
-            onClick={() => navigate(`/inventory?barcode=${encodeURIComponent(notFoundCode)}&operation=receiving`)}
-          >
-            оформить приёмку
+    <>
+      <div className="page-header">
+        <div>
+          <h1>Сканер штрих-кодов</h1>
+        </div>
+      </div>
+      <Card>
+        <p className="muted">
+          Наведите камеру на штрих-код или введите его вручную. После поиска откроется карточка товара.
+        </p>
+        <div id="scanner" ref={scannerRef} />
+        {cameraError && <Alert type="warning">{cameraError}</Alert>}
+        <form className="stack" onSubmit={handleSubmit}>
+          <label className="field">
+            <span className="field__label">Ввести штрих-код</span>
+            <Input
+              value={manualCode}
+              onChange={(event) => setManualCode(event.target.value)}
+              placeholder="Например, 4600000000001"
+              inputMode="numeric"
+            />
+          </label>
+          <Button className="btn--highlight" type="submit" disabled={busy || manualCode.trim() === ''}>
+            {busy ? 'Поиск…' : 'Найти товар'}
           </Button>
-        </Alert>
-      )}
-    </Card>
+        </form>
+        {busy && <Spinner label="Поиск товара…" />}
+        {error && <Alert type="error">{error}</Alert>}
+        {notFoundCode !== null && (
+          <Alert type="warning">
+            Товар с кодом {notFoundCode} не найден. Можно оформить приёмку вручную.
+            <Button
+              variant="ghost"
+              onClick={() => navigate(`/inventory?barcode=${encodeURIComponent(notFoundCode)}&operation=receiving`)}
+            >
+              оформить приёмку
+            </Button>
+          </Alert>
+        )}
+      </Card>
+    </>
   )
 }

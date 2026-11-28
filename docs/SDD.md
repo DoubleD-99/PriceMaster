@@ -58,8 +58,32 @@ ORDER BY expiry_date ASC, batch_date ASC;
 
 - `TenantMiddleware` проверяет JWT и согласует `X-Store-ID` со списком
   магазинов токена; чужой магазин → 403.
-- Все запросы к транзакционным таблицам фильтруются по `store_id`.
+- Все запросы к транзакционным таблицам фильтруются по `store_id`, кроме
+  явно запрошенной аналитики `scope=all`; она фильтруется по `store_ids` JWT.
 - JWT payload: `{ "sub": user_id, "store_ids": [1, 2], "exp": ... }`.
+
+### 3.5. Аналитика продаж
+
+Агрегация читает `sales_history`, соединяя его с `products` для категории и
+себестоимости. Один ряд `sales_history` считается одной продажей; отдельной
+таблицы чеков нет, поэтому `sales_count` — число строк, а `average_check` —
+`выручка / sales_count`.
+
+```text
+revenue = SUM(quantity_sold × sale_price)
+profit  = SUM(quantity_sold × (sale_price − base_cost))
+```
+
+`base_cost` — текущая себестоимость товара, а не закупочная цена на дату
+продажи; прибыль аналитики — валовая оценка по текущим данным каталога.
+Результат группируется по дням (`sale_date` в UTC), товарам и категориям;
+фильтры товара и категории действуют одновременно.
+
+Заголовок `X-Store-ID` обязателен всегда: при `scope=store` он задаёт единственный
+магазин, при `scope=all` агрегация выполняется по всем магазинам токена.
+Пресеты периода на клиенте — скользящие интервалы, заканчивающиеся сегодня:
+день — 1 день, неделя — 7, месяц — 30, квартал — 90, год — 365 дней.
+Ручной выбор дат перекрывает пресет.
 
 ## 4. Детальное проектирование Frontend (PWA)
 
@@ -207,6 +231,20 @@ expected_impact = profit_new − profit_current
 
 Требуется JWT + `X-Store-ID`; данные только выбранного магазина.
 
+### 6.6. Контракт аналитики
+
+| Метод | Путь | Query | Ответ |
+|---|---|---|---|
+| GET | `/analytics/sales` | `scope?: store\|all`, `date_from?`, `date_to?`, `product_id?`, `category?` | `SalesAnalyticsOut` |
+
+`SalesAnalyticsOut` содержит `summary` (`total_revenue`, `total_profit`,
+`total_quantity`, `sales_count`, `average_check`), массивы `by_day`,
+`by_product` и `by_category`. Строки группировок несут `revenue`, `profit`,
+`quantity`, `sales_count`, `average_check`; `by_product` и `by_category`
+дополнительно содержат `category`. Даты в `date_from`/`date_to` включительные,
+`YYYY-MM-DD`; `date_from > date_to` — ошибка `INVALID_DATE_RANGE` 400 (§6.2).
+Требуется JWT и `X-Store-ID` из списка магазинов токена.
+
 ## 7. Стратегия тестирования
 
 ### 7.1. Unit-тесты
@@ -215,13 +253,15 @@ expected_impact = profit_new − profit_current
 - `tests/unit/test_external_factors.py` — погода, праздники, `demand_multiplier`.
 - `tests/unit/test_ai_tools.py` — инструменты, whitelist, timeout, ошибки аргументов.
 - `tests/unit/test_agent.py` — парсер, tool-loop, repair-retry, мок LLM.
-- `tests/unit/test_api_contract.py` — наличие путей и полей контрактов §6.4–6.5.
+- `tests/unit/test_api_contract.py` — наличие путей и полей контрактов §6.4–6.6.
 
 ### 7.2. Integration-тесты
 
 `tests/integration/test_api.py`: авторизация, изоляция магазинов, справочники,
-приёмка, списание FIFO, поиск по ШК. `tests/integration/test_recommendations_api.py`:
-алерты, generate, list, accept, reject, сквозной сценарий «API → агент» с `mock_llm`.
+приёмка, списание FIFO, поиск по ШК. `tests/integration/test_analytics_api.py`:
+выручка, прибыль, фильтры категории и дат, `scope=all`.
+`tests/integration/test_recommendations_api.py`: алерты, generate, list, accept,
+reject, сквозной сценарий «API → агент» с `mock_llm`.
 
 ### 7.3. E2E и ручная проверка
 

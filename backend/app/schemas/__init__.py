@@ -9,6 +9,7 @@
 - WriteOffCreate / WriteOffResult   — POST /wms/write-off;
 - InventoryAlertsOut            — GET  /inventory/alerts;
 - RecommendationGenerateRequest / RecommendationOut — /recommendations;
+- SalesAnalyticsOut             — GET  /analytics/sales;
 - ErrorResponse                 — единый формат ошибок.
 
 Схемы переиспользуются роутерами (api/v1) и агентом (services/ai)
@@ -312,6 +313,7 @@ class InventoryAlertsOut(BaseModel):
 
 class SalesSummaryOut(BaseModel):
     total_revenue: Money
+    total_profit: Money
     total_quantity: int
     sales_count: int
     average_check: Money
@@ -320,6 +322,7 @@ class SalesSummaryOut(BaseModel):
 class SalesByDayOut(BaseModel):
     date: date
     revenue: Money
+    profit: Money
     quantity: int
     sales_count: int
     average_check: Money
@@ -327,7 +330,18 @@ class SalesByDayOut(BaseModel):
 
 class SalesByProductOut(BaseModel):
     product_id: int
+    category: str
     revenue: Money
+    profit: Money
+    quantity: int
+    sales_count: int
+    average_check: Money
+
+
+class SalesByCategoryOut(BaseModel):
+    category: str
+    revenue: Money
+    profit: Money
     quantity: int
     sales_count: int
     average_check: Money
@@ -337,6 +351,7 @@ class SalesAnalyticsOut(BaseModel):
     summary: SalesSummaryOut
     by_day: list[SalesByDayOut]
     by_product: list[SalesByProductOut]
+    by_category: list[SalesByCategoryOut]
 
 
 # =========================
