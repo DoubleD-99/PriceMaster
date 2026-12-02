@@ -10,8 +10,9 @@ python-dotenv>=1.0
 # --- Миграции ---
 alembic>=1.13
 
-# --- Аутентификация (JWT, POST /auth/login) ---
+# --- Аутентификация (логин/пароль, JWT) ---
 pyjwt>=2.8
+argon2-cffi>=23.1
 
 # --- LLM-agent (внешний OpenAI-совместимый API) ---
 openai>=1.0

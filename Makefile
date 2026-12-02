@@ -12,9 +12,10 @@ PY      ?= .venv\Scripts\python.exe
 else
 PY      ?= .venv/bin/python
 endif
-PYTEST  ?= $(PY) -m pytest
+LOG_TAIL ?= 200
+LOG_LIMIT ?= 100
 
-.PHONY: help install db db-down api seed test web web-install web-build web-test web-lint dc-up dc-down
+.PHONY: help install db db-down api seed create-user test web web-install web-build web-test web-lint dc-up dc-down logs logs-json
 
 define _HELP_MESSAGE
   Available commands:
@@ -22,9 +23,10 @@ define _HELP_MESSAGE
     install     Install dependencies (runtime + dev)
     db          Start PostgreSQL only in Docker (for local development)
     db-down     Stop the PostgreSQL container (data is kept)
-    seed        Fill DB with synthetic data (3-6 months + external factors)
+    seed        Fill DB with synthetic data (inside api container)
+    create-user Create DB user inside api container (USERNAME, ROLE, STORE_ID)
     api         Run FastAPI locally with auto-reload (port 8000)
-    test        Run unit + integration tests
+    test        Run unit + integration tests inside Docker (db:5432)
     web-install Install frontend dependencies (npm install)
     web         Run Vite dev server (port 5173, proxy /api -> :8000)
     web-build   Build frontend static assets (web/dist)
@@ -32,6 +34,8 @@ define _HELP_MESSAGE
     web-lint    Lint frontend sources (oxlint)
     dc-up       Start all Docker services (db, api, web)
     dc-down     Stop Docker services
+    logs        Show last $(LOG_LIMIT) LLM/tool calls as a readable table
+    logs-json   Show the same events as raw JSON
 endef
 
 help:
@@ -48,13 +52,16 @@ db-down: ## Остановить контейнер PostgreSQL (данные с�
 	docker compose stop db
 
 api: ## Запустить FastAPI локально с автоперезагрузкой (порт 8000)
-	$(PY) -m uvicorn backend.app.main:app --host $(API_HOST) --port $(API_PORT) --reload
+	$(PY) -m uvicorn backend.app.main:app --host $(API_HOST) --port $(API_PORT) --reload --no-access-log
 
-seed: ## Заполнить БД синтетическими данными (3-6 месяцев + внешние факторы)
-	$(PY) -m backend.seed_db
+seed: ## Заполнить БД синтетическими данными внутри api-контейнера
+	docker compose run --rm api python -m backend.seed_db
 
-test: ## Прогнать unit + integration тесты
-	$(PYTEST) -v
+create-user: ## Создать пользователя в БД внутри api-контейнера (пароль с клавиатуры)
+	docker compose run --rm api python -m backend.create_user --username "$(USERNAME)" --role "$(ROLE)" $(if $(STORE_ID),--store-id "$(STORE_ID)",)
+
+test: ## Прогнать unit + integration тесты внутри Docker (БД как db:5432)
+	docker compose run --rm test
 
 web-install: ## Установить зависимости фронтенда (npm install)
 	npm --prefix web install
@@ -76,3 +83,9 @@ dc-up: ## Поднять все сервисы в Docker (db, api, web)
 
 dc-down: ## Остановить Docker-сервисы
 	docker compose down
+
+logs: ## Показать последние LLM/tool-вызовы в читаемом виде
+	docker compose logs --no-log-prefix --tail $(LOG_TAIL) -f api | $(PY) scripts/format_llm_logs.py --limit $(LOG_LIMIT)
+
+logs-json: ## Показать последние LLM/tool-вызовы в сыром JSON
+	docker compose logs --no-log-prefix --tail $(LOG_TAIL) -f api | $(PY) scripts/format_llm_logs.py --raw --limit $(LOG_LIMIT)
