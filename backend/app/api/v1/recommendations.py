@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.api.deps import DbDep, StoreDep
+from backend.app.api.deps import AnalyzerDep, DbDep, DeciderDep, StoreDep
 from backend.app.api.errors import error_response
 from backend.app.models import Inventory, PriceRecommendation, StoreProduct
 from backend.app.schemas import (
@@ -88,6 +88,7 @@ async def generate_recommendations(
     body: RecommendationGenerateRequest,
     db: DbDep,
     store_id: StoreDep,
+    _user: AnalyzerDep,
 ) -> list[RecommendationOut] | JSONResponse:
     try:
         rows = await service.generate_recommendations(
@@ -129,6 +130,7 @@ async def accept_recommendation(
     recommendation_id: int,
     db: DbDep,
     store_id: StoreDep,
+    _user: DeciderDep,
 ) -> RecommendationOut | JSONResponse:
     try:
         row = await service.accept_recommendation(
@@ -150,6 +152,7 @@ async def reject_recommendation(
     recommendation_id: int,
     db: DbDep,
     store_id: StoreDep,
+    _user: DeciderDep,
 ) -> RecommendationOut | JSONResponse:
     try:
         row = await service.reject_recommendation(

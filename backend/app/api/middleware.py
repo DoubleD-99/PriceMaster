@@ -1,6 +1,7 @@
-"""Middleware: request id and tenant/auth checks (JWT + X-Store-ID)."""
+"""Middleware: request id, rate limit and tenant/auth checks (SDD §3.4)."""
 
 import logging
+import re
 import uuid
 
 from fastapi import Request
@@ -8,22 +9,77 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.responses import Response
 
 from backend.app.api.errors import error_response
+from backend.app.core.config import settings
+from backend.app.core.logging import reset_request_id, set_request_id
+from backend.app.core.rate_limit import client_ip, request_limiter
 from backend.app.core.security import AuthError, TokenPayload, decode_access_token
 
 logger = logging.getLogger(__name__)
 
-PUBLIC_PATHS = ("/auth/login", "/docs", "/redoc", "/openapi.json", "/health")
+PUBLIC_PATHS = frozenset(
+    {
+        "/auth/login",
+        "/auth/refresh",
+        "/auth/logout",
+        "/docs",
+        "/docs/",
+        "/redoc",
+        "/openapi.json",
+        "/health",
+    }
+)
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
-        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        supplied_id = request.headers.get("X-Request-ID", "")
+        request_id = (
+            supplied_id if _REQUEST_ID_RE.fullmatch(supplied_id) else str(uuid.uuid4())
+        )
         request.state.request_id = request_id
-        response = await call_next(request)
+        token = set_request_id(request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            reset_request_id(token)
         response.headers["X-Request-ID"] = request_id
         return response
+
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    """Ограничивает частоту запросов по IP и группе маршрута."""
+
+    async def dispatch(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        if not settings.RATE_LIMIT_ENABLED or request.url.path in {"/health"}:
+            return await call_next(request)
+        path = request.url.path
+        if path == "/auth/refresh":
+            group = "refresh"
+            limit = settings.RATE_LIMIT_REFRESH_PER_MINUTE
+        elif path == "/recommendations/generate":
+            group = "generate"
+            limit = settings.RATE_LIMIT_GENERATE_PER_MINUTE
+        elif path == "/auth/login":
+            return await call_next(request)
+        else:
+            group = "general"
+            limit = settings.RATE_LIMIT_GENERAL_PER_MINUTE
+        retry_after = request_limiter.check(
+            f"{client_ip(request)}:{group}", max_events=limit
+        )
+        if retry_after is not None:
+            return error_response(
+                status_code=429,
+                error_code="RATE_LIMITED",
+                message="Слишком много запросов. Попробуйте позже.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        return await call_next(request)
 
 
 class TenantMiddleware(BaseHTTPMiddleware):
@@ -33,7 +89,7 @@ class TenantMiddleware(BaseHTTPMiddleware):
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
         path = request.url.path
-        if path.startswith(PUBLIC_PATHS):
+        if path in PUBLIC_PATHS:
             return await call_next(request)
 
         authorization = request.headers.get("Authorization", "")

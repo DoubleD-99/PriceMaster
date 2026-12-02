@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query
 
 from backend.app.api.deps import DbDep, StoreDep, UserDep
 from backend.app.api.errors import ApiError
+from backend.app.core.roles import Permission, has_permission
 from backend.app.schemas import ErrorResponse, SalesAnalyticsOut
 from backend.app.services import analytics as service
 
@@ -20,7 +21,7 @@ router = APIRouter(tags=["Аналитика"])
     description=(
         "Возвращает выручку, прибыль, продажи по дням, товарам и категориям. "
         "scope=store — выбранный магазин (X-Store-ID), scope=all — все магазины "
-        "из токена."
+        "из токена (только администратор сети)."
     ),
     responses={
         400: {"model": ErrorResponse, "description": "Некорректные параметры запроса"},
@@ -52,6 +53,12 @@ async def get_sales_analytics(
             "INVALID_DATE_RANGE",
             "date_from не может быть позже date_to",
             status_code=400,
+        )
+    if scope == "all" and not has_permission(user.role, Permission.MANAGE_SCOPE):
+        raise ApiError(
+            "SCOPE_FORBIDDEN",
+            "Изменение масштаба доступно только администратору сети",
+            status_code=403,
         )
     result = await service.get_sales_analytics(
         db,
