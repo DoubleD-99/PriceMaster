@@ -4,7 +4,8 @@
 - погода (rain / sunny / snow) с привязкой к сезону;
 - пометка выходных и праздничных дней;
 - расчёт demand_multiplier по погоде и дню недели;
-- покрытие ИСТОРИИ (для обучения/тестов агента) и БУДУЩИХ 2 НЕДЕЛЬ (для прогноза).
+- покрытие ИСТОРИИ 6 месяцев (180 дней, включая текущий) и БУДУЩИХ 2 НЕДЕЛЬ;
+- яркие циклы по дням недели и праздничные пики спроса.
 
 Детерминированный генератор (random.seed = порядковый номер дня),
 которым пользуется seed_db.py: повторный запуск даёт те же данные.
@@ -56,8 +57,8 @@ WEATHER_DEMAND: dict[str, Decimal] = {
     "snow": Decimal("0.85"),
 }
 
-WEEKDAY_DEMAND = (1.00, 0.95, 0.95, 1.00, 1.10, 1.20, 1.15)  # пн..вс
-HOLIDAY_BONUS = Decimal("1.30")
+WEEKDAY_DEMAND = (0.90, 0.85, 0.90, 1.00, 1.25, 1.35, 1.10)  # пн..вс
+HOLIDAY_BONUS = Decimal("1.40")
 FORECAST_DAYS = 14
 
 
@@ -91,9 +92,9 @@ def generate(
     today: date,
     history_days: int = 180,
 ) -> list[ExternalFactor]:
-    """Строки external_factors: история (history_days) + будущие 2 недели."""
+    """Строки external_factors: история (history_days, включая сегодня) + 2 недели."""
     rows: list[ExternalFactor] = []
-    start = today - timedelta(days=history_days)
+    start = today - timedelta(days=history_days - 1)
     end = today + timedelta(days=FORECAST_DAYS)
     day = start
     while day <= end:

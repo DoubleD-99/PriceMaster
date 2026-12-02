@@ -2,20 +2,26 @@
 
 Функции возвращают ORM-объекты (без id — проставит seed_db.py после flush):
 - make_stores / make_products / make_barcodes — справочники;
-- make_store_products — цены магазинов (base_cost × наценка категории);
-- make_inventory — партии на складе (batch_date, expiry = batch_date +
-  shelf_life_days), включая почти истёкшие и залежавшиеся для алёртов;
-- make_sales — продажи за N дней с сезонностью, днями недели и
-  demand_multiplier из external_factors;
-- make_price_history — лёгкие колебания цены в исторический период.
+- make_store_products — цены магазинов (base_cost × наценка категории + профиль магазина);
+- make_inventory — партии с остатками под цель товара: дефицит, истечение,
+  списание или докупка; каждый товар попадает в алерт WMS;
+- make_price_changes — 10 изменений цены на пару «магазин/товар» за 6 месяцев;
+- make_sales — продажи за HISTORY_DAYS дней включительно с текущим днём:
+  тренд по цели товара, сезонная волна, циклы по дням недели и праздники;
+- make_price_history — ORM-строки из make_price_changes.
 
+Все 20 товаров имеют сценарий-триггер: большинство ведут к изменению цены
+(спрос растёт/падает или партия истекает), остальные — к докупке или списанию.
 Данные детерминированы (random.Random(42)) — воспроизводимы между запусками.
 Используется seed_db.py.
 """
 
+import math
 import random
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Literal, NamedTuple
 
 from backend.app.models import (
     Barcode,
@@ -35,6 +41,46 @@ from backend.app.services.external_factors import (
 
 RNG_SEED = 42
 HISTORY_DAYS = 180
+PRICE_CHANGES_PER_PAIR = 10
+
+SeedGoal = Literal["price_up", "price_down", "write_off", "reorder"]
+SalesTrend = Literal["rising", "falling", "flat"]
+PRICE_GOALS: frozenset[SeedGoal] = frozenset({"price_up", "price_down"})
+
+
+MIN_STOCK_DAYS = 5
+MIN_MIN_STOCK = 5
+
+
+def min_stock_for(shelf_life_days: int) -> int:
+    """Минимальный запас — около 20% срока годности, но не меньше 5 шт."""
+    return max(MIN_MIN_STOCK, math.ceil(shelf_life_days / MIN_STOCK_DAYS))
+
+
+@dataclass(frozen=True)
+class CatalogItem:
+    """Строка каталога: сценарий-триггер агента и тренд продаж."""
+
+    name: str
+    category: str
+    base_cost: str
+    shelf_life_days: int
+    demand_weight: int
+    goal: SeedGoal
+    sales_trend: SalesTrend
+
+    @property
+    def min_stock(self) -> int:
+        return min_stock_for(self.shelf_life_days)
+
+
+class StoreProfile(NamedTuple):
+    """Профиль магазина: доля дней с продажами, размер позиции в чеке, цена."""
+
+    activity: float
+    basket_size: float
+    price_factor: Decimal
+
 
 STORES = [
     ("Магазин «На Лесной»", "ул. Лесная, 12", "Москва"),
@@ -42,59 +88,135 @@ STORES = [
     ("Магазин «На Баумана»", "ул. Баумана, 8", "Казань"),
 ]
 
-# (name, category, base_cost, shelf_life_days, min_stock)
+STORE_PROFILES = (
+    StoreProfile(0.75, 1.55, Decimal("0.04")),
+    StoreProfile(1.00, 1.00, Decimal("0.00")),
+    StoreProfile(1.30, 0.70, Decimal("-0.04")),
+)
+
 CATALOG = [
-    ("Молоко 3.2%, 900 мл", "Молочные", "65.00", 14, 20),
-    ("Кефир 2.5%, 900 мл", "Молочные", "60.00", 10, 15),
-    ("Сыр «Гауда», 300 г", "Молочные", "320.00", 45, 10),
-    ("Яйцо С1, 10 шт", "Яйца", "90.00", 25, 20),
-    ("Хлеб бородинский", "Хлеб", "45.00", 3, 15),
-    ("Филе куриное, охлаждённое", "Мясо", "260.00", 5, 12),
-    ("Сосиски молочные, 400 г", "Мясо", "180.00", 7, 10),
-    ("Гречка, 900 г", "Бакалея", "75.00", 365, 10),
-    ("Макароны спагетти, 450 г", "Бакалея", "60.00", 365, 10),
-    ("Помидоры, 1 кг", "Овощи и фрукты", "190.00", 7, 15),
-    ("Бананы, 1 кг", "Овощи и фрукты", "110.00", 7, 20),
-    ("Вода питьевая, 1.5 л", "Напитки", "35.00", 300, 25),
-    ("Мороженое пломбир, 100 г", "Мороженое", "55.00", 90, 20),
-    ("Мороженое фруктовый лёд, 80 г", "Мороженое", "35.00", 120, 20),
-    ("Квас, 1.5 л", "Напитки", "60.00", 60, 15),
-    ("Лимонад, 1 л", "Напитки", "70.00", 120, 15),
-    ("Апельсиновый сок, 1 л", "Напитки", "95.00", 30, 12),
-    ("Пиво светлое, 0.5 л", "Напитки", "80.00", 90, 12),
-    ("Чай чёрный, 25 пакетиков", "Горячие напитки", "120.00", 365, 10),
-    ("Кофе молотый, 250 г", "Горячие напитки", "320.00", 365, 8),
-    ("Какао, 400 г", "Горячие напитки", "180.00", 365, 8),
-    ("Мандарины, 1 кг", "Праздничные", "150.00", 14, 15),
-    ("Шампанское, 0.75 л", "Праздничные", "450.00", 365, 6),
-    ("Шоколад новогодний, 100 г", "Праздничные", "90.00", 180, 12),
-    ("Горошек зелёный, 400 г", "Праздничные", "70.00", 365, 10),
-    ("Сельдь слабосолёная, 300 г", "Праздничные", "220.00", 10, 8),
-    ("Арбуз, 1 кг", "Овощи и фрукты", "60.00", 10, 20),
-    ("Клубника, 500 г", "Овощи и фрукты", "180.00", 5, 10),
-    ("Огурцы, 1 кг", "Овощи и фрукты", "120.00", 7, 15),
-    ("Зелень, 100 г", "Овощи и фрукты", "45.00", 5, 10),
-    ("Суп-пюре грибной, 500 г", "Бакалея", "130.00", 180, 8),
-    ("Лапша быстрого приготовления, 90 г", "Бакалея", "35.00", 180, 15),
-    ("Печенье овсяное, 300 г", "Кондитерские", "85.00", 90, 12),
-    ("Шоколад молочный, 100 г", "Кондитерские", "80.00", 180, 12),
-    ("Пряники медовые, 400 г", "Кондитерские", "120.00", 60, 8),
-    # --- погодозависимые (лето / жаркая погода) ---
-    ("Лимонад классический, 1 л", "Напитки", "55.00", 120, 15),
-    ("Кола, 1 л", "Напитки", "75.00", 120, 12),
-    ("Айран, 500 мл", "Молочные", "45.00", 7, 10),
-    ("Сок яблочный, 1 л", "Напитки", "95.00", 30, 12),
-    ("Вишня, 1 кг", "Овощи и фрукты", "220.00", 7, 10),
-    ("Персики, 1 кг", "Овощи и фрукты", "250.00", 7, 10),
-    # --- погодозависимые (зима / холод) ---
-    ("Глинтвейн безалкогольный, 1 л", "Горячие напитки", "110.00", 30, 8),
-    ("Чай зелёный, 20 пакетиков", "Горячие напитки", "100.00", 365, 8),
-    # --- праздничные / spikes в официальные праздники ---
-    ("Оливье готовый, 400 г", "Праздничные", "180.00", 3, 6),
-    ("Крабовые палочки, 240 г", "Праздничные", "150.00", 10, 8),
-    ("Икра красная, 140 г", "Праздничные", "650.00", 180, 4),
-    ("Конфеты новогодние в коробке, 300 г", "Кондитерские", "220.00", 180, 8),
+    CatalogItem(
+        "Сыр «Гауда», 300 г", "Молочные", "320.00", 45, 10, "price_down", "rising"
+    ),
+    CatalogItem("Гречка, 900 г", "Бакалея", "75.00", 365, 10, "price_down", "rising"),
+    CatalogItem(
+        "Макароны спагетти, 450 г", "Бакалея", "60.00", 365, 10, "price_down", "rising"
+    ),
+    CatalogItem(
+        "Вода питьевая, 1.5 л", "Напитки", "35.00", 300, 25, "price_down", "rising"
+    ),
+    CatalogItem(
+        "Чай чёрный, 25 пакетиков",
+        "Горячие напитки",
+        "120.00",
+        365,
+        10,
+        "price_down",
+        "rising",
+    ),
+    CatalogItem(
+        "Кофе молотый, 250 г", "Горячие напитки", "320.00", 365, 8, "price_up", "rising"
+    ),
+    CatalogItem(
+        "Какао, 400 г", "Горячие напитки", "180.00", 365, 8, "price_down", "rising"
+    ),
+    CatalogItem(
+        "Печенье овсяное, 300 г",
+        "Кондитерские",
+        "85.00",
+        90,
+        12,
+        "price_down",
+        "rising",
+    ),
+    CatalogItem(
+        "Шоколад молочный, 100 г",
+        "Кондитерские",
+        "80.00",
+        180,
+        12,
+        "price_down",
+        "rising",
+    ),
+    CatalogItem(
+        "Пряники медовые, 400 г",
+        "Кондитерские",
+        "120.00",
+        60,
+        8,
+        "price_down",
+        "rising",
+    ),
+    CatalogItem(
+        "Суп-пюре грибной, 500 г", "Бакалея", "130.00", 180, 8, "price_down", "falling"
+    ),
+    CatalogItem(
+        "Лимонад классический, 1 л",
+        "Напитки",
+        "55.00",
+        120,
+        15,
+        "price_down",
+        "rising",
+    ),
+    CatalogItem(
+        "Молоко 3.2%, 900 мл", "Молочные", "65.00", 14, 20, "price_down", "rising"
+    ),
+    CatalogItem(
+        "Кефир 2.5%, 900 мл", "Молочные", "60.00", 10, 15, "price_down", "falling"
+    ),
+    CatalogItem("Хлеб бородинский", "Хлеб", "45.00", 3, 15, "price_down", "rising"),
+    CatalogItem(
+        "Филе куриное, охлаждённое", "Мясо", "260.00", 5, 12, "price_down", "falling"
+    ),
+    CatalogItem(
+        "Сельдь слабосолёная, 300 г",
+        "Праздничные",
+        "220.00",
+        10,
+        8,
+        "write_off",
+        "falling",
+    ),
+    CatalogItem(
+        "Клубника, 500 г", "Овощи и фрукты", "180.00", 5, 10, "price_down", "falling"
+    ),
+    CatalogItem(
+        "Горошек зелёный, 400 г",
+        "Праздничные",
+        "70.00",
+        365,
+        10,
+        "price_down",
+        "falling",
+    ),
+    CatalogItem(
+        "Икра красная, 140 г", "Праздничные", "650.00", 180, 4, "reorder", "flat"
+    ),
 ]
+
+GOAL_BY_NAME = {item.name: item.goal for item in CATALOG}
+TREND_BY_NAME = {item.name: item.sales_trend for item in CATALOG}
+DEMAND_WEIGHT_BY_NAME = {item.name: item.demand_weight for item in CATALOG}
+
+PACK_SIZE_BY_CATEGORY = {
+    "Молочные": 6,
+    "Яйца": 10,
+    "Хлеб": 6,
+    "Мясо": 4,
+    "Бакалея": 12,
+    "Овощи и фрукты": 6,
+    "Напитки": 6,
+    "Горячие напитки": 6,
+    "Праздничные": 12,
+    "Кондитерские": 12,
+}
+
+
+def pack_size_for(category: str) -> int:
+    """Кратность оптовой упаковки для категории (по умолчанию 1 шт.)."""
+    return PACK_SIZE_BY_CATEGORY.get(category, 1)
+
 
 CATEGORY_MARKUP = {
     "Молочные": Decimal("1.35"),
@@ -104,13 +226,11 @@ CATEGORY_MARKUP = {
     "Бакалея": Decimal("1.45"),
     "Овощи и фрукты": Decimal("1.50"),
     "Напитки": Decimal("1.60"),
-    "Мороженое": Decimal("1.70"),
     "Горячие напитки": Decimal("1.55"),
     "Праздничные": Decimal("1.55"),
     "Кондитерские": Decimal("1.50"),
 }
 
-# Во сколько раз категория чувствительнее среднего спроса к погоде.
 CATEGORY_WEATHER_DEMAND = {
     "Мороженое": {
         "sunny": Decimal("1.70"),
@@ -149,7 +269,6 @@ CATEGORY_WEATHER_DEMAND = {
     },
 }
 
-# Дополнительный спрос в официальные праздники (не каждые выходные).
 CATEGORY_HOLIDAY_DEMAND = {
     "Праздничные": Decimal("1.80"),
     "Напитки": Decimal("1.25"),
@@ -179,6 +298,21 @@ def product_demand_multiplier(day: date, product: Product) -> Decimal:
     return multiplier
 
 
+def goal_for(product: Product) -> SeedGoal:
+    """Сценарий-триггер товара из каталога (по умолчанию — докупка)."""
+    return GOAL_BY_NAME.get(product.name, "reorder")
+
+
+def sales_trend_for(product: Product) -> SalesTrend:
+    """Тренд продаж товара из каталога (по умолчанию — стабильный)."""
+    return TREND_BY_NAME.get(product.name, "flat")
+
+
+def demand_weight_for(product: Product) -> int:
+    """Интенсивность продаж из каталога (не зависит от минимального остатка)."""
+    return DEMAND_WEIGHT_BY_NAME.get(product.name, max(1, product.min_stock))
+
+
 def make_stores() -> list[Store]:
     """2–3 магазина сети (Приложение A, раздел 7)."""
     return [
@@ -187,16 +321,17 @@ def make_stores() -> list[Store]:
 
 
 def make_products() -> list[Product]:
-    """Общий каталог: позиции разных категорий, сроков и профилей спроса."""
+    """Каталог из 20 товаров, у каждого свой сценарий для агента."""
     return [
         Product(
-            name=name,
-            category=category,
-            base_cost=round_money(Decimal(base_cost)),
-            shelf_life_days=shelf_life,
-            min_stock=min_stock,
+            name=item.name,
+            category=item.category,
+            base_cost=round_money(Decimal(item.base_cost)),
+            shelf_life_days=item.shelf_life_days,
+            min_stock=item.min_stock,
+            pack_size=pack_size_for(item.category),
         )
-        for name, category, base_cost, shelf_life, min_stock in CATALOG
+        for item in CATALOG
     ]
 
 
@@ -213,13 +348,16 @@ def make_store_products(
     products: list[Product],
     rng: random.Random | None = None,
 ) -> list[StoreProduct]:
-    """Цены магазинов: наценка категории + лёгкий разброс ±3% по магазину."""
+    """Цены магазинов: наценка категории + профиль магазина и разброс ±2%."""
     rng = rng or random.Random(RNG_SEED)
     rows: list[StoreProduct] = []
-    for store in stores:
+    for store_index, store in enumerate(stores):
+        profile = STORE_PROFILES[store_index % len(STORE_PROFILES)]
         for product in products:
             base = price_for(product.base_cost, product.category)
-            factor = Decimal(str(round(rng.uniform(-0.03, 0.03), 4)))
+            factor = profile.price_factor + Decimal(
+                str(round(rng.uniform(-0.02, 0.02), 4))
+            )
             rows.append(
                 StoreProduct(
                     store_id=store.id,
@@ -238,51 +376,195 @@ def make_inventory(
     today: date,
     rng: random.Random | None = None,
 ) -> list[Inventory]:
-    """Партии остатков.
+    """Партии остатков, сгруппированные по сценарию товара.
 
-    - 1–3 партии на товар/магазин, срок годности = batch_date + shelf_life;
-    - 2 товара с коротким сроком получают почти истёкшие партии (алёрт <= 3 дней);
-    - 1 товар получает залежавшуюся просроченную партию (кандидат на списание);
-    - 1 товар получает малый остаток (алёрт quantity < min_stock).
+    - price_up: дефицит при растущем спросе, без риска истечения;
+    - price_down: большой остаток с партией, истекающей в течение 3 дней;
+    - write_off: просроченная партия и малый остаток;
+    - reorder: дефицит при стабильном спросе и длинном сроке годности.
+
+    Ниже минимального остатка — не больше четырёх товаров на магазин.
     """
     rng = rng or random.Random(RNG_SEED + 1)
     rows: list[Inventory] = []
-    short_life = [p for p in products if p.shelf_life_days <= 14]
 
-    for store_index, store in enumerate(stores):
-        expiring_products = short_life[store_index * 2 : store_index * 2 + 2]
-        stale_product = products[(store_index * 4 + 3) % len(products)]
-        low_stock_product = products[(store_index * 5 + 7) % len(products)]
-
+    for store in stores:
         for product in products:
-            batch_count = rng.randint(1, 3)
-            for _ in range(batch_count):
-                age = rng.randint(0, max(1, min(product.shelf_life_days // 2, 30)))
-                batch_date = today - timedelta(days=age)
-                expiry_date = batch_date + timedelta(days=product.shelf_life_days)
-                quantity = rng.randint(
-                    product.min_stock // 2, max(product.min_stock, 1) * 2
+            goal = goal_for(product)
+            min_stock = product.min_stock
+
+            if goal == "price_down":
+                batches = (
+                    (
+                        today + timedelta(days=rng.randint(1, 3)),
+                        max(4, min_stock * rng.randint(2, 3)),
+                    ),
+                    (
+                        today + timedelta(days=product.shelf_life_days),
+                        max(2, min_stock // 2),
+                    ),
                 )
-
-                if product in expiring_products:
-                    expiry_date = today + timedelta(days=rng.randint(1, 3))
-                    quantity = rng.randint(3, 8)
-                elif product is stale_product:
-                    expiry_date = today - timedelta(days=rng.randint(1, 5))
-                    quantity = rng.randint(2, 5)
-                elif product is low_stock_product:
-                    quantity = rng.randint(1, max(1, product.min_stock // 5))
-
-                rows.append(
-                    Inventory(
-                        store_id=store.id,
-                        product_id=product.id,
-                        quantity=quantity,
-                        batch_date=batch_date,
-                        expiry_date=expiry_date,
+                for expiry_date, quantity in batches:
+                    batch_date = expiry_date - timedelta(days=product.shelf_life_days)
+                    rows.append(
+                        Inventory(
+                            store_id=store.id,
+                            product_id=product.id,
+                            quantity=quantity,
+                            batch_date=batch_date,
+                            expiry_date=expiry_date,
+                        )
                     )
+                continue
+
+            if goal == "write_off":
+                expired_expiry = today - timedelta(days=rng.randint(1, 3))
+                batches = (
+                    (
+                        expired_expiry,
+                        rng.randint(2, 4),
+                    ),
+                    (
+                        today + timedelta(days=rng.randint(1, 3)),
+                        max(1, min_stock // 5),
+                    ),
                 )
+                for expiry_date, quantity in batches:
+                    batch_date = expiry_date - timedelta(days=product.shelf_life_days)
+                    rows.append(
+                        Inventory(
+                            store_id=store.id,
+                            product_id=product.id,
+                            quantity=quantity,
+                            batch_date=batch_date,
+                            expiry_date=expiry_date,
+                        )
+                    )
+                continue
+
+            share = (
+                rng.uniform(0.35, 0.60)
+                if goal == "price_up"
+                else rng.uniform(0.25, 0.50)
+            )
+            quantity = max(1, int(min_stock * share))
+            age = rng.randint(0, min(10, max(0, product.shelf_life_days // 3)))
+            batch_date = today - timedelta(days=age)
+            rows.append(
+                Inventory(
+                    store_id=store.id,
+                    product_id=product.id,
+                    quantity=quantity,
+                    batch_date=batch_date,
+                    expiry_date=batch_date + timedelta(days=product.shelf_life_days),
+                )
+            )
     return rows
+
+
+def _price_levels(
+    current: Decimal, goal: SeedGoal, rng: random.Random
+) -> list[Decimal]:
+    """Начальная цена плюс 10 уровней: рост, снижение или стабильность."""
+    if goal == "price_up":
+        start_factor = rng.uniform(0.78, 0.86)
+    elif goal in ("price_down", "write_off"):
+        start_factor = rng.uniform(1.16, 1.24)
+    else:
+        start_factor = rng.uniform(0.98, 1.02)
+
+    start = round_money(current * Decimal(str(start_factor)))
+    levels = [start]
+    for step in range(1, PRICE_CHANGES_PER_PAIR):
+        progress = Decimal(step) / Decimal(PRICE_CHANGES_PER_PAIR)
+        base = start + (current - start) * progress
+        jitter = base * Decimal(str(rng.uniform(-0.01, 0.01)))
+        levels.append(round_money(base + jitter))
+    levels.append(round_money(current))
+    return levels
+
+
+def make_price_changes(
+    stores: list[Store],
+    products: list[Product],
+    prices: dict[tuple[int, int], Decimal],
+    *,
+    today: date,
+    rng: random.Random | None = None,
+) -> dict[tuple[int, int], list[tuple[date, Decimal, Decimal]]]:
+    """10 дат и пар old_price/new_price на каждый товар в каждом магазине."""
+    rng = rng or random.Random(RNG_SEED + 3)
+    start = today - timedelta(days=HISTORY_DAYS - 1)
+    result: dict[tuple[int, int], list[tuple[date, Decimal, Decimal]]] = {}
+
+    for store in stores:
+        for product in products:
+            levels = _price_levels(
+                prices[(store.id, product.id)], goal_for(product), rng
+            )
+            offsets = sorted(
+                rng.sample(range(HISTORY_DAYS - 1), PRICE_CHANGES_PER_PAIR - 1)
+            )
+            offsets.append(HISTORY_DAYS - 1)
+            result[(store.id, product.id)] = [
+                (
+                    start + timedelta(days=offset),
+                    levels[index],
+                    levels[index + 1],
+                )
+                for index, offset in enumerate(offsets)
+            ]
+    return result
+
+
+def price_on(
+    day: date,
+    changes: list[tuple[date, Decimal, Decimal]],
+    default: Decimal,
+) -> Decimal:
+    """Цена, действующая на дату: последнее изменение не позже дня продажи."""
+    price = default
+    for changed_at, _, new_price in changes:
+        if changed_at > day:
+            break
+        price = new_price
+    return price
+
+
+def make_price_history(
+    price_changes: dict[tuple[int, int], list[tuple[date, Decimal, Decimal]]],
+) -> list[PriceHistory]:
+    """ORM-строки истории цен из make_price_changes."""
+    return [
+        PriceHistory(
+            store_id=store_id,
+            product_id=product_id,
+            old_price=old_price,
+            new_price=new_price,
+            changed_at=datetime.combine(changed_at, time(10), tzinfo=UTC),
+            recommendation_id=None,
+        )
+        for (store_id, product_id), changes in price_changes.items()
+        for changed_at, old_price, new_price in changes
+    ]
+
+
+def _sales_trend_multiplier(day_offset: int, trend: SalesTrend) -> Decimal:
+    """Тренд спроса: ускорение в конце периода, чтобы был виден за 30 дней."""
+    progress = Decimal(day_offset) / Decimal(HISTORY_DAYS - 1)
+    if trend == "rising":
+        return Decimal("0.40") + Decimal("1.70") * progress**2
+    if trend == "falling":
+        return Decimal("1.30") - Decimal("0.50") * progress**2
+    return Decimal("1.00") + Decimal("0.05") * Decimal(
+        str(math.sin(float(progress) * 2 * math.pi))
+    )
+
+
+def _seasonal_multiplier(day: date) -> Decimal:
+    """Плавная годовая волна спроса с пиком летом."""
+    angle = 2 * math.pi * (day.timetuple().tm_yday - 172) / 365
+    return Decimal("1.00") + Decimal("0.10") * Decimal(str(math.sin(angle)))
 
 
 def make_sales(
@@ -292,72 +574,50 @@ def make_sales(
     *,
     today: date,
     rng: random.Random | None = None,
+    price_changes: dict[tuple[int, int], list[tuple[date, Decimal, Decimal]]]
+    | None = None,
 ) -> list[SalesHistory]:
-    """Продажи за HISTORY_DAYS: день недели × сезон/погода × профиль категории."""
+    """Продажи за 180 дней включительно с сегодняшним днём.
+
+    Спрос = недельный/праздничный цикл из external_factors × сезонная волна ×
+    тренд продаж товара × небольшой шум. Текущий день всегда присутствует.
+    """
     rng = rng or random.Random(RNG_SEED + 2)
+    price_changes = price_changes or make_price_changes(
+        stores, products, prices, today=today
+    )
     rows: list[SalesHistory] = []
-    start = today - timedelta(days=HISTORY_DAYS)
+    start = today - timedelta(days=HISTORY_DAYS - 1)
 
-    for store in stores:
+    for store_index, store in enumerate(stores):
+        profile = STORE_PROFILES[store_index % len(STORE_PROFILES)]
         for product in products:
-            base_daily = max(1, product.min_stock // 4)
-            price = prices[(store.id, product.id)]
-            day = start
-            while day < today:
-                multiplier = product_demand_multiplier(day, product)
-                noise = Decimal(str(round(rng.uniform(0.5, 1.5), 2)))
-                quantity = int(base_daily * float(multiplier) * float(noise))
-                if quantity > 0:
-                    sale_price = round_money(
-                        price * Decimal(str(round(rng.uniform(0.98, 1.02), 4)))
-                    )
-                    rows.append(
-                        SalesHistory(
-                            store_id=store.id,
-                            product_id=product.id,
-                            quantity_sold=quantity,
-                            sale_price=sale_price,
-                            sale_date=datetime.combine(day, time(12), tzinfo=UTC),
-                        )
-                    )
-                day += timedelta(days=1)
-    return rows
+            base_daily = max(
+                1, round(demand_weight_for(product) / 4 * profile.basket_size)
+            )
+            trend = sales_trend_for(product)
+            changes = price_changes[(store.id, product.id)]
 
+            for day_offset in range(HISTORY_DAYS):
+                day = start + timedelta(days=day_offset)
+                if day_offset < HISTORY_DAYS - 1 and rng.random() > profile.activity:
+                    continue
 
-def make_price_history(
-    stores: list[Store],
-    products: list[Product],
-    prices: dict[tuple[int, int], Decimal],
-    *,
-    today: date,
-    rng: random.Random | None = None,
-) -> list[PriceHistory]:
-    """1–3 изменения цены за исторический период (лёгкие колебания ±10%)."""
-    rng = rng or random.Random(RNG_SEED + 3)
-    rows: list[PriceHistory] = []
-    for store in stores:
-        for product in products:
-            current = prices[(store.id, product.id)]
-            count = rng.randint(1, 3)
-            levels = [current]
-            for _ in range(count):
-                factor = Decimal(str(round(rng.uniform(0.9, 1.1), 4)))
-                levels.append(round_money(levels[-1] * factor))
-            levels.reverse()
-            days_ago = sorted(rng.sample(range(1, HISTORY_DAYS), count), reverse=True)
-            for index, days in enumerate(days_ago):
+                multiplier = (
+                    product_demand_multiplier(day, product)
+                    * _sales_trend_multiplier(day_offset, trend)
+                    * _seasonal_multiplier(day)
+                )
+                noise = Decimal(str(round(rng.uniform(0.94, 1.06), 3)))
+                quantity = max(1, int(base_daily * multiplier * noise))
+                sale_price = price_on(day, changes, prices[(store.id, product.id)])
                 rows.append(
-                    PriceHistory(
+                    SalesHistory(
                         store_id=store.id,
                         product_id=product.id,
-                        old_price=levels[index],
-                        new_price=levels[index + 1],
-                        changed_at=datetime.combine(
-                            today - timedelta(days=days),
-                            time(10),
-                            tzinfo=UTC,
-                        ),
-                        recommendation_id=None,
+                        quantity_sold=quantity,
+                        sale_price=sale_price,
+                        sale_date=datetime.combine(day, time(12), tzinfo=UTC),
                     )
                 )
     return rows
