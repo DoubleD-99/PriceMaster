@@ -1,6 +1,7 @@
-"""ORM-модели (SQLAlchemy 2.0) — 9 таблиц (SDD, Приложение A, раздел 12).
+"""ORM-модели (SQLAlchemy 2.0) — 10 таблиц (SDD, Приложение A, раздел 12).
 
 Модели:
+- User             -> users               (логины, роли и привязка к магазину)
 - Store            -> stores              (магазины, 2–3 шт.)
 - Product          -> products            (общий каталог товаров)
 - Barcode          -> barcodes            (штрихкоды товаров)
@@ -26,7 +27,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Float,
     ForeignKey,
     Index,
     Integer,
@@ -37,7 +37,31 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from backend.app.core.roles import Role
 from backend.app.db.session import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('storekeeper', 'store_admin', 'network_admin')",
+            name="ck_users_role_valid",
+        ),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(20))
+    store_id: Mapped[int | None] = mapped_column(
+        ForeignKey("stores.id", ondelete="restrict"), nullable=True, index=True
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    @property
+    def role_enum(self) -> Role:
+        return Role(self.role)
 
 
 class Store(Base):
@@ -50,12 +74,16 @@ class Store(Base):
 
 class Product(Base):
     __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint("pack_size >= 1", name="ck_products_pack_size_positive"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(255))
     category: Mapped[str] = mapped_column(String(100))
     base_cost: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     shelf_life_days: Mapped[int] = mapped_column(Integer)
     min_stock: Mapped[int] = mapped_column(Integer, default=0)
+    pack_size: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class StoreProduct(Base):
@@ -161,7 +189,6 @@ class PriceRecommendation(Base):
     action_type: Mapped[str] = mapped_column(String(50))
     recommended_value: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     reasoning: Mapped[str] = mapped_column(Text)
-    confidence: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(20), default="pending")
     expected_impact: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
     created_at: Mapped[datetime] = mapped_column(
