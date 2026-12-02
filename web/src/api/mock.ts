@@ -13,6 +13,9 @@ import type {
   SalesAnalyticsParams,
   Store,
   TokenResponse,
+  UserCreateRequest,
+  UserRecord,
+  UserUpdateRequest,
   WriteOffRequest,
   WriteOffResult,
 } from '../types/api'
@@ -31,10 +34,16 @@ const stores: Store[] = [
   { id: 2, name: 'Магазин на Мира', address: 'пр. Мира, 25', city: 'Казань' },
 ]
 
+let users: UserRecord[] = [
+  { id: 1, username: 'storekeeper', role: 'storekeeper', store_id: 1, is_active: true },
+  { id: 2, username: 'store_admin', role: 'store_admin', store_id: 1, is_active: true },
+  { id: 3, username: 'network_admin', role: 'network_admin', store_id: null, is_active: true },
+]
+
 const products: Product[] = [
-  { id: 1, name: 'Йогурт 1,5%', category: 'Молочное', base_cost: '45.00', shelf_life_days: 7, min_stock: 5 },
-  { id: 2, name: 'Хлеб пшеничный', category: 'Выпечка', base_cost: '28.00', shelf_life_days: 3, min_stock: 8 },
-  { id: 3, name: 'Кофе в зёрнах', category: 'Бакалея', base_cost: '320.00', shelf_life_days: 180, min_stock: 3 },
+  { id: 1, name: 'Йогурт 1,5%', category: 'Молочное', base_cost: '45.00', shelf_life_days: 7, min_stock: 5, pack_size: 6 },
+  { id: 2, name: 'Хлеб пшеничный', category: 'Выпечка', base_cost: '28.00', shelf_life_days: 3, min_stock: 8, pack_size: 6 },
+  { id: 3, name: 'Кофе в зёрнах', category: 'Бакалея', base_cost: '320.00', shelf_life_days: 180, min_stock: 3, pack_size: 12 },
 ]
 
 const prices: ProductPrice[] = [
@@ -70,10 +79,10 @@ let recommendations: Recommendation[] = [
     current_price: '95.0',
     current_stock: 12,
     reasoning: 'Срок годности истекает через 2 дня, спрос падает. Снижение цены уменьшит риск списания.',
-    confidence: 0.82,
     status: 'pending',
     expected_impact: '-320.50',
     created_at: now,
+    tool_calls_used: ['get_stock_level', 'get_sales_trend', 'suggest_price'],
   },
   {
     id: 2,
@@ -84,10 +93,10 @@ let recommendations: Recommendation[] = [
     current_price: '55.0',
     current_stock: 4,
     reasoning: 'Остаток ниже минимального, спрос стабильный. Нужно пополнить склад.',
-    confidence: 0.74,
     status: 'pending',
     expected_impact: '540.00',
     created_at: now,
+    tool_calls_used: ['get_stock_level', 'get_sales_trend', 'calculate_reorder_amount'],
   },
 ]
 
@@ -179,9 +188,23 @@ export const mockApi = {
   async login(): Promise<TokenResponse> {
     return {
       token: 'mock-token',
-      user_info: { user_id: 1, username: 'admin', store_ids: stores.map((store) => store.id) },
+      user_info: {
+        user_id: 1,
+        username: 'network_admin',
+        role: 'network_admin',
+        store_id: null,
+        store_ids: stores.map((store) => store.id),
+      },
     }
   },
+
+  async refresh(): Promise<TokenResponse> {
+    return mockApi.login()
+  },
+
+  logout(): void {},
+
+  async changePassword(): Promise<void> {},
 
   async listStores(): Promise<Store[]> {
     return [...stores]
@@ -275,22 +298,54 @@ export const mockApi = {
     body: RecommendationGenerateRequest = {},
   ): Promise<Recommendation[]> {
     const productId = body.product_id ?? 1
-    const created: Recommendation = {
-      id: recommendations.length + 1,
-      product_id: productId,
-      store_id: 1,
-      action_type: 'price_change',
-      recommended_value: '99.9',
-      current_price: prices.find((row) => row.product_id === productId)?.current_price ?? null,
-      current_stock: 8,
-      reasoning: 'Демо-рекомендация из mock-режима. Реальные данные появятся после подключения API.',
-      confidence: 0.7,
-      status: 'pending',
-      expected_impact: '120.00',
-      created_at: new Date().toISOString(),
-    }
-    recommendations = [created, ...recommendations]
-    return [created]
+    const now = new Date().toISOString()
+    const currentPrice = prices.find((row) => row.product_id === productId)?.current_price ?? null
+    const created: Recommendation[] = [
+      {
+        id: recommendations.length + 1,
+        product_id: productId,
+        store_id: 1,
+        action_type: 'write_off',
+        recommended_value: '4',
+        current_price: currentPrice,
+        current_stock: 8,
+        reasoning: 'Просрочено 4 шт. Списываем 4 шт. Убыток по себестоимости: -240.0 ₽.',
+        status: 'pending',
+        expected_impact: '-240.00',
+        created_at: now,
+        tool_calls_used: ['get_stock_level', 'calculate_write_off_impact'],
+      },
+      {
+        id: recommendations.length + 2,
+        product_id: productId,
+        store_id: 1,
+        action_type: 'reorder',
+        recommended_value: '12',
+        current_price: currentPrice,
+        current_stock: 8,
+        reasoning: 'Остаток 8 шт, минимум 6 шт. Заказываем 12 шт. Маржа пополнения: 540.0 ₽.',
+        status: 'pending',
+        expected_impact: '540.00',
+        created_at: now,
+        tool_calls_used: ['get_stock_level', 'get_sales_trend', 'calculate_reorder_amount'],
+      },
+      {
+        id: recommendations.length + 3,
+        product_id: productId,
+        store_id: 1,
+        action_type: 'price_change',
+        recommended_value: '99.9',
+        current_price: currentPrice,
+        current_stock: 8,
+        reasoning: 'Остаток 8 шт, 3 шт истекает через 2 дн. Снижаем цену. Эффект за 30 дней: 120.0 ₽.',
+        status: 'pending',
+        expected_impact: '120.00',
+        created_at: now,
+        tool_calls_used: ['get_stock_level', 'get_sales_trend', 'suggest_price'],
+      },
+    ]
+    recommendations = [...created, ...recommendations]
+    return created
   },
 
   async acceptRecommendation(id: number): Promise<Recommendation> {
@@ -299,5 +354,45 @@ export const mockApi = {
 
   async rejectRecommendation(id: number): Promise<Recommendation> {
     return updateStatus(id, 'rejected')
+  },
+
+  async listUsers(): Promise<UserRecord[]> {
+    return [...users]
+  },
+
+  async createUser(body: UserCreateRequest): Promise<UserRecord> {
+    const next: UserRecord = {
+      id: users.length + 1,
+      username: body.username.trim().toLowerCase(),
+      role: body.role,
+      store_id: body.role === 'network_admin' ? null : body.store_id,
+      is_active: true,
+    }
+    users = [...users, next]
+    return next
+  },
+
+  async updateUser(userId: number, body: UserUpdateRequest): Promise<UserRecord> {
+    const index = users.findIndex((row) => row.id === userId)
+    if (index < 0) throw new Error('Пользователь не найден')
+    const current = users[index]
+    const role = body.role ?? current.role
+    const updated: UserRecord = {
+      ...current,
+      role,
+      store_id:
+        role === 'network_admin'
+          ? null
+          : 'store_id' in body
+            ? body.store_id ?? null
+            : current.store_id,
+      is_active: body.is_active ?? current.is_active,
+    }
+    users = users.map((row) => (row.id === userId ? updated : row))
+    return updated
+  },
+
+  deleteUser(userId: number): void {
+    users = users.filter((row) => row.id !== userId)
   },
 }

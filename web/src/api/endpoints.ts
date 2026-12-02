@@ -13,11 +13,16 @@ import type {
   RecommendationStatus,
   SalesAnalytics,
   SalesAnalyticsParams,
+  PasswordChangeRequest,
   Store,
   TokenResponse,
+  UserCreateRequest,
+  UserRecord,
+  UserUpdateRequest,
   WriteOffRequest,
   WriteOffResult,
 } from '../types/api'
+import { encodePasswordForTransport } from '../utils/password'
 import { api } from './client'
 import { mockApi } from './mock'
 
@@ -25,16 +30,74 @@ const USE_MOCK = import.meta.env.VITE_API_MOCK === 'true'
 
 export { USE_MOCK }
 
-export async function login(accessKey: string): Promise<TokenResponse> {
+export async function login(username: string, password: string): Promise<TokenResponse> {
   if (USE_MOCK) return mockApi.login()
-  const { data } = await api.post<TokenResponse>('/auth/login', { access_key: accessKey })
+  const { data } = await api.post<TokenResponse>('/auth/login', {
+    username,
+    password: encodePasswordForTransport(password),
+  })
   return data
+}
+
+export async function changePassword(body: PasswordChangeRequest): Promise<void> {
+  if (USE_MOCK) {
+    mockApi.changePassword()
+    return
+  }
+  await api.post('/auth/password', {
+    ...body,
+    current_password: encodePasswordForTransport(body.current_password),
+    new_password: encodePasswordForTransport(body.new_password),
+  })
+}
+
+export async function refreshSession(): Promise<TokenResponse> {
+  if (USE_MOCK) return mockApi.refresh()
+  const { data } = await api.post<TokenResponse>('/auth/refresh', {}, { withCredentials: true })
+  return data
+}
+
+export async function logoutSession(): Promise<void> {
+  if (USE_MOCK) {
+    mockApi.logout()
+    return
+  }
+  await api.post('/auth/logout', {}, { withCredentials: true })
 }
 
 export async function listStores(): Promise<Store[]> {
   if (USE_MOCK) return mockApi.listStores()
   const { data } = await api.get<Store[]>('/stores')
   return data
+}
+
+export async function listUsers(): Promise<UserRecord[]> {
+  if (USE_MOCK) return mockApi.listUsers()
+  const { data } = await api.get<UserRecord[]>('/users')
+  return data
+}
+
+export async function createUser(body: UserCreateRequest): Promise<UserRecord> {
+  if (USE_MOCK) return mockApi.createUser(body)
+  const { data } = await api.post<UserRecord>('/users', {
+    ...body,
+    password: encodePasswordForTransport(body.password),
+  })
+  return data
+}
+
+export async function updateUser(userId: number, body: UserUpdateRequest): Promise<UserRecord> {
+  if (USE_MOCK) return mockApi.updateUser(userId, body)
+  const { data } = await api.patch<UserRecord>(`/users/${userId}`, body)
+  return data
+}
+
+export async function deleteUser(userId: number): Promise<void> {
+  if (USE_MOCK) {
+    mockApi.deleteUser(userId)
+    return
+  }
+  await api.delete(`/users/${userId}`)
 }
 
 export async function listProducts(): Promise<Product[]> {

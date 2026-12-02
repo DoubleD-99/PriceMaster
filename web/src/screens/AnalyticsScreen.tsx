@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { getErrorMessage } from '../api/errors'
-import { getSalesAnalytics, listProducts } from '../api/endpoints'
+import { getSalesAnalytics, listProducts, listStores } from '../api/endpoints'
 import { Alert } from '../components/ui/Alert'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
@@ -12,6 +12,9 @@ import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
 import { productName } from '../utils/catalog'
 import { addDaysISO, formatDate, formatMoney, formatQuantity, todayISO, toNumber } from '../utils/format'
+import { canManageScope } from '../utils/permissions'
+import { useAuthStore } from '../stores/authStore'
+import { useStoreContext } from '../stores/storeContext'
 import {
   Bar,
   BarChart,
@@ -24,13 +27,21 @@ import {
 } from 'recharts'
 import type { Product, SalesAnalytics, SalesAnalyticsScope } from '../types/api'
 
-type PeriodKey = 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom'
+type PeriodKey =
+  | 'day'
+  | 'week'
+  | 'month'
+  | 'quarter'
+  | 'half_year'
+  | 'year'
+  | 'custom'
 
 const PERIODS: { value: Exclude<PeriodKey, 'custom'>; label: string; days: number }[] = [
   { value: 'day', label: 'День', days: 1 },
   { value: 'week', label: 'Неделя', days: 7 },
   { value: 'month', label: 'Месяц', days: 30 },
   { value: 'quarter', label: 'Квартал', days: 90 },
+  { value: 'half_year', label: 'Полгода', days: 180 },
   { value: 'year', label: 'Год', days: 365 },
 ]
 
@@ -137,7 +148,10 @@ export function AnalyticsScreen() {
   const [loading, setLoading] = useState(true)
   const [refreshKey, setRefreshKey] = useState(0)
   const [metricWidth, setMetricWidth] = useState<number>()
+  const [storeName, setStoreName] = useState('')
   const kpiGridRef = useRef<HTMLDivElement | null>(null)
+  const manageScope = canManageScope(useAuthStore((state) => state.userInfo?.role))
+  const storeId = useStoreContext((state) => state.storeId)
 
   const categories = useMemo(
     () => [...new Set(products.map((product) => product.category))].sort((a, b) => a.localeCompare(b, 'ru')),
@@ -153,6 +167,21 @@ export function AnalyticsScreen() {
       .then(setProducts)
       .catch((err: unknown) => setError(getErrorMessage(err)))
   }, [])
+
+  useEffect(() => {
+    if (storeId === null) return
+    let active = true
+    listStores()
+      .then((stores) => {
+        if (active) setStoreName(stores.find((store) => store.id === storeId)?.name ?? 'Магазин')
+      })
+      .catch(() => {
+        if (active) setStoreName('Магазин')
+      })
+    return () => {
+      active = false
+    }
+  }, [storeId])
 
 
   useLayoutEffect(() => {
@@ -398,16 +427,26 @@ export function AnalyticsScreen() {
           </div>
           <div className="field">
             <span className="field__label">Масштаб</span>
-            <Select
-              label="Масштаб аналитики"
-              value={scope}
-              fullWidth
-              options={[
-                { value: 'store', label: 'Магазин' },
-                { value: 'all', label: 'Все магазины' },
-              ]}
-              onChange={(value) => setScope(value as SalesAnalyticsScope)}
-            />
+            {manageScope ? (
+              <Select
+                label="Масштаб аналитики"
+                value={scope}
+                fullWidth
+                options={[
+                  { value: 'store', label: 'Магазин' },
+                  { value: 'all', label: 'Все магазины' },
+                ]}
+                onChange={(value) => setScope(value as SalesAnalyticsScope)}
+              />
+            ) : (
+              <Select
+                label="Магазин аналитики"
+                value={String(storeId ?? '')}
+                fullWidth
+                disabled
+                options={[{ value: String(storeId ?? ''), label: storeName || 'Магазин' }]}
+              />
+            )}
           </div>
           <div className="field">
             <span className="field__label">Категория</span>

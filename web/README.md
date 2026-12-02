@@ -5,9 +5,10 @@ Mobile-first PWA на React + Vite + TypeScript.
 ## Стек
 
 - React 19 + TypeScript, сборка — Vite.
-- Роутинг — React Router; состояние — Zustand: токен в памяти/`sessionStorage`,
-  `store_id` в `localStorage` (SDD §4.1).
-- HTTP — axios с интерсепторами `Authorization: Bearer` и `X-Store-ID`.
+- Роутинг — React Router; состояние — Zustand: токен и `user_info` в
+  `sessionStorage`, `store_id` в `localStorage` (SDD §4.1).
+- HTTP — axios с интерсепторами `Authorization: Bearer`, `X-Store-ID` и
+  выходом на `/login` при `401 UNAUTHORIZED` (SDD §4.1).
 - PWA — `vite-plugin-pwa`: manifest, service worker, кэш статики (SDD §4.3).
 - Графики — Recharts; сканер — `html5-qrcode`.
 
@@ -42,13 +43,15 @@ API-пути идут без общего префикса: `/auth`, `/stores`, 
 
 ## Тесты и демо-сценарий
 
-`npm test` проверяет `storeContext` и interceptors axios; `npm run lint` и
-`npm run build` — обязательные гейты перед PR.
+`npm test` проверяет `storeContext`, interceptors axios и права ролей; `npm run lint`
+и `npm run build` — обязательные гейты перед PR.
 
-«Золотой сценарий» демо: выбрать магазин → «Сканер ШК» (или ручной ввод) →
-карточка товара → «Приёмка» → «Анализ агентом» на дашборде → «Принять» в списке
-рекомендаций → «Аналитика» с графиками выручки и прибыли. При истекающем сроке алёрт
-появляется на дашборде до запуска анализа.
+«Золотой сценарий» демо для администратора сети: войти по логину/паролю →
+выбрать магазин → «Сканер ШК» (или ручной ввод) → карточка товара → «Приёмка» →
+«Анализ товара» → «Принять» в списке рекомендаций → «Аналитика» с графиками
+выручки и прибыли. При истекающем сроке алёрт появляется на дашборде до запуска
+анализа. Кладовщик видит дашборд, склад, карточку и рекомендации без кнопок
+анализа и решений; администратор магазина работает только в своём магазине.
 
 ## Аналитика и склад (UI)
 
@@ -71,8 +74,8 @@ src/
 ├── hooks/               useNetworkStatus (health-пинг и онлайн-статус)
 ├── screens/             экраны приложения, включая Product Card и Analytics
 ├── components/          общие компоненты и навигация
-├── utils/               форматирование, названия товаров, подписи рекомендаций
+├── utils/               форматирование, названия товаров, права ролей
 ├── types/api.ts         типы запросов/ответов backend
-├── App.tsx              роутинг + guard RequireAuth/RequireStore
+├── App.tsx              роутинг + guard RequireAuth/RequireStore/RequireAnalytics
 └── main.tsx
 ```

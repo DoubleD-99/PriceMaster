@@ -17,6 +17,8 @@ import { Spinner } from '../components/ui/Spinner'
 import { productName } from '../utils/catalog'
 import { formatDate, formatMoney, formatQuantity, todayISO } from '../utils/format'
 import { ACTION_LABELS, formatRecommendationValue } from '../utils/recommendations'
+import { canDecide } from '../utils/permissions'
+import { useAuthStore } from '../stores/authStore'
 import type {
   ExpiringBatchAlert,
   InventoryAlerts,
@@ -35,6 +37,7 @@ export function DashboardHome() {
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const allowDecide = canDecide(useAuthStore((state) => state.userInfo?.role))
 
   useEffect(() => {
     let cancelled = false
@@ -133,7 +136,7 @@ export function DashboardHome() {
         <Card title={<Link to="/recommendations">Топ рекомендаций</Link>}>
           {recommendations.length === 0 ? (
             <p className="muted">
-              Ожидающих рекомендаций нет. Запустите анализ в разделе «Рекомендации».
+              Ожидающих рекомендаций нет.
             </p>
           ) : (
             <ul className="list">
@@ -148,22 +151,26 @@ export function DashboardHome() {
                       {formatRecommendationValue(recommendation)}
                     </div>
                   </div>
-                  <div className="row decision-actions">
-                    <Button
-                      variant="success"
-                      disabled={busyId === recommendation.id}
-                      onClick={() => void handleDecision(recommendation.id, true)}
-                    >
-                      Принять
-                    </Button>
-                    <Button
-                      variant="danger"
-                      disabled={busyId === recommendation.id}
-                      onClick={() => void handleDecision(recommendation.id, false)}
-                    >
-                      Отклонить
-                    </Button>
-                  </div>
+                  {allowDecide ? (
+                    <div className="row decision-actions">
+                      <Button
+                        variant="success"
+                        disabled={busyId === recommendation.id}
+                        onClick={() => void handleDecision(recommendation.id, true)}
+                      >
+                        Принять
+                      </Button>
+                      <Button
+                        variant="danger"
+                        disabled={busyId === recommendation.id}
+                        onClick={() => void handleDecision(recommendation.id, false)}
+                      >
+                        Отклонить
+                      </Button>
+                    </div>
+                  ) : (
+                    <span className="muted">Только просмотр</span>
+                  )}
                 </li>
               ))}
             </ul>

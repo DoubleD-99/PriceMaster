@@ -27,6 +27,8 @@ import {
   toNumber,
 } from '../utils/format'
 import { ACTION_LABELS } from '../utils/recommendations'
+import { canAnalyze } from '../utils/permissions'
+import { useAuthStore } from '../stores/authStore'
 import {
   Area,
   AreaChart,
@@ -76,12 +78,20 @@ function dayTickInterval(length: number): number {
   return Math.ceil(length / 24) - 1
 }
 
-type PeriodKey = 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom'
+type PeriodKey =
+  | 'day'
+  | 'week'
+  | 'month'
+  | 'quarter'
+  | 'half_year'
+  | 'year'
+  | 'custom'
 const PERIODS: { value: Exclude<PeriodKey, 'custom'>; label: string; days: number }[] = [
   { value: 'day', label: 'День', days: 1 },
   { value: 'week', label: 'Неделя', days: 7 },
   { value: 'month', label: 'Месяц', days: 30 },
   { value: 'quarter', label: 'Квартал', days: 90 },
+  { value: 'half_year', label: 'Полгода', days: 180 },
   { value: 'year', label: 'Год', days: 365 },
 ]
 
@@ -116,6 +126,7 @@ export function ProductCardScreen() {
   const [period, setPeriod] = useState<PeriodKey>('month')
   const [dateFrom, setDateFrom] = useState(() => periodRange(30).from)
   const [dateTo, setDateTo] = useState(() => periodRange(30).to)
+  const allowAnalyze = canAnalyze(useAuthStore((state) => state.userInfo?.role))
 
   const id = Number(productId)
 
@@ -295,9 +306,11 @@ export function ProductCardScreen() {
           >
             Списание
           </Button>
-          <Button className="btn--highlight" onClick={() => void handleAnalyze()} disabled={busy}>
-            {busy ? 'Анализ…' : 'Анализ товара'}
-          </Button>
+          {allowAnalyze && (
+            <Button className="btn--highlight" onClick={() => void handleAnalyze()} disabled={busy}>
+              {busy ? 'Анализ…' : 'Анализ товара'}
+            </Button>
+          )}
         </div>
       </div>
       {error && <Alert type="error">{error}</Alert>}
