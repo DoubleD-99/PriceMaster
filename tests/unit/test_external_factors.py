@@ -35,6 +35,9 @@ def test_demand_multiplier_weekend_vs_weekday_and_weather() -> None:
     assert weekend > weekday
     # Дождь в будний день всегда понижает спрос ниже 1.0
     assert weekday < Decimal("1.00")
+    saturday = ef.demand_multiplier_for(date(2026, 10, 17), "sunny")
+    tuesday = ef.demand_multiplier_for(date(2026, 10, 20), "sunny")
+    assert saturday > tuesday
 
 
 def test_demand_multiplier_holiday_bonus() -> None:
@@ -48,7 +51,8 @@ def test_generate_covers_history_and_forecast() -> None:
     today = date(2026, 10, 19)
     rows = ef.generate([1, 2], today=today, history_days=30)
     dates = {row.date for row in rows}
-    assert min(dates) == today - timedelta(days=30)
+    assert min(dates) == today - timedelta(days=29)
+    assert today in dates
     assert max(dates) == today + timedelta(days=ef.FORECAST_DAYS)
     # Каждый день × каждый магазин
     assert len(rows) == len(dates) * 2

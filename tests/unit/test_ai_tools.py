@@ -158,6 +158,14 @@ async def test_calculate_reorder_amount(shop) -> None:
     assert result["current_stock"] == 70
     assert result["min_stock"] == 10
     assert result["avg_daily_sales"] == 1.0
+    assert result["avg_daily_window_days"] == 30
+    assert result["shelf_life_days"] == 14
+    assert result["replenishment_days"] == 14
+    assert result["lead_time_days"] == 3
+    assert result["horizon_demand"] == 14.0
+    assert result["target_stock"] == 70
+    assert result["pack_size"] == 1
+    assert result["packs"] == 0
 
 
 async def test_calculate_margin_impact(shop) -> None:
@@ -177,6 +185,44 @@ async def test_calculate_margin_impact(shop) -> None:
     assert result["current_price"] == 90.0
     assert result["new_price"] == 100.0
     assert result["base_cost"] == 65.0
+
+
+async def test_suggest_price_returns_best_price_not_arbitrary_one(shop) -> None:
+    store_id, product_id = shop["store_ids"][0], shop["product_ids"][0]
+    await _seed_store_data(store_id, product_id)
+    async with SessionLocal() as session:
+        result = await tools.suggest_price(
+            tools.SuggestPriceArgs(product_id=product_id, store_id=store_id),
+            session,
+        )
+    assert result["current_price"] == 90.0
+    assert result["best_price"] == 65.0
+    assert result["best_price"] >= result["base_cost"]
+    assert result["best_impact"] > -324.3
+    assert result["candidates"]
+
+
+async def test_calculate_write_off_impact(shop) -> None:
+    store_id, product_id = shop["store_ids"][0], shop["product_ids"][0]
+    await _seed_store_data(store_id, product_id)
+    async with SessionLocal() as session:
+        session.add(
+            Inventory(
+                product_id=product_id,
+                store_id=store_id,
+                quantity=4,
+                batch_date=TODAY - timedelta(days=10),
+                expiry_date=TODAY - timedelta(days=1),
+            )
+        )
+        await session.commit()
+        result = await tools.calculate_write_off_impact(
+            tools.CalculateWriteOffImpactArgs(product_id=product_id, store_id=store_id),
+            session,
+        )
+    assert result["expired_quantity"] == 4
+    assert result["unit_cost"] == 65.0
+    assert result["expected_impact"] == -260.0
 
 
 async def test_calculate_margin_impact_product_not_found(shop) -> None:
@@ -233,8 +279,47 @@ def test_openai_tools_schema_whitelist_only() -> None:
     assert names == {
         "get_stock_level",
         "get_sales_trend",
-        "check_external_factors",
         "calculate_reorder_amount",
-        "calculate_margin_impact",
+        "suggest_price",
+        "calculate_write_off_impact",
     }
     assert all(item["type"] == "function" for item in schema)
+
+
+def test_openai_schema_marks_context_fields_optional_and_compact() -> None:
+    schema = {
+        item["function"]["name"]: item["function"]["parameters"]
+        for item in tools.openai_tools_schema()
+    }
+    assert "store_id" not in schema["suggest_price"]["required"]
+    assert "title" not in schema["suggest_price"]
+    assert "description" not in schema["suggest_price"]["properties"]["product_id"]
+
+
+def test_prepare_tool_args_injects_context_and_blocks_other_store() -> None:
+    prepared = tools.prepare_tool_args(
+        "check_external_factors",
+        {"date": "2026-01-01", "store_id": 999},
+        product_id=7,
+        store_id=1,
+        today="2026-11-29",
+    )
+    assert prepared == {"date": "2026-01-01", "store_id": 1}
+
+    prepared = tools.prepare_tool_args(
+        "calculate_margin_impact",
+        {},
+        product_id=7,
+        store_id=1,
+        suggested_price=120.5,
+    )
+    assert prepared == {"product_id": 7, "store_id": 1, "new_price": 120.5}
+
+    prepared = tools.prepare_tool_args(
+        "calculate_margin_impact",
+        {"new_price": 1.0},
+        product_id=7,
+        store_id=1,
+        suggested_price=120.5,
+    )
+    assert prepared["new_price"] == 120.5
