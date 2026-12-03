@@ -18,6 +18,8 @@ import type { SelectOption } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
 import { productName } from '../utils/catalog'
 import { formatDateTime, formatMoney, formatQuantity } from '../utils/format'
+import { canAnalyze, canDecide } from '../utils/permissions'
+import { useAuthStore } from '../stores/authStore'
 import {
   ACTION_LABELS,
   STATUS_LABELS,
@@ -43,6 +45,9 @@ export function RecommendationsScreen() {
   const [busy, setBusy] = useState(false)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const role = useAuthStore((state) => state.userInfo?.role)
+  const allowAnalyze = canAnalyze(role)
+  const allowDecide = canDecide(role)
 
   useEffect(() => {
     listProducts()
@@ -136,43 +141,47 @@ export function RecommendationsScreen() {
               onChange={(next) => setStatus(next as RecommendationStatus | '')}
             />
           </div>
-          <div className="field">
-            <span className="field__label">Лимит анализа</span>
-            <span className="stepper">
-              <button
-                type="button"
-                className="stepper__btn"
-                aria-label="Уменьшить лимит анализа"
-                disabled={Number(limit) <= 1}
-                onClick={() => changeLimit(-1)}
-              >
-                −
-              </button>
-              <Input
-                className="stepper__input"
-                type="number"
-                min={1}
-                max={50}
-                step={1}
-                value={limit}
-                onChange={(event) => setLimit(event.target.value)}
-              />
-              <button
-                type="button"
-                className="stepper__btn"
-                aria-label="Увеличить лимит анализа"
-                disabled={Number(limit) >= 50}
-                onClick={() => changeLimit(1)}
-              >
-                +
-              </button>
-            </span>
-          </div>
-          <div className="field field--action">
-            <Button className="btn--highlight" onClick={() => void handleGenerate()} disabled={busy}>
-              {busy ? 'Анализ...' : 'Анализ'}
-            </Button>
-          </div>
+          {allowAnalyze && (
+            <>
+              <div className="field">
+                <span className="field__label">Лимит анализа</span>
+                <span className="stepper">
+                  <button
+                    type="button"
+                    className="stepper__btn"
+                    aria-label="Уменьшить лимит анализа"
+                    disabled={Number(limit) <= 1}
+                    onClick={() => changeLimit(-1)}
+                  >
+                    −
+                  </button>
+                  <Input
+                    className="stepper__input"
+                    type="number"
+                    min={1}
+                    max={50}
+                    step={1}
+                    value={limit}
+                    onChange={(event) => setLimit(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="stepper__btn"
+                    aria-label="Увеличить лимит анализа"
+                    disabled={Number(limit) >= 50}
+                    onClick={() => changeLimit(1)}
+                  >
+                    +
+                  </button>
+                </span>
+              </div>
+              <div className="field field--action">
+                <Button className="btn--highlight" onClick={() => void handleGenerate()} disabled={busy}>
+                  {busy ? 'Анализ...' : 'Анализ'}
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       </div>
       {error && <Alert type="error">{error}</Alert>}
@@ -193,10 +202,9 @@ export function RecommendationsScreen() {
                   <th>Значение</th>
                   <th>Обоснование</th>
                   <th>Эффект</th>
-                  <th>Уверенность</th>
                   <th>Статус</th>
                   <th>Создана</th>
-                  <th>Решение</th>
+                  {allowDecide && <th>Решение</th>}
                 </tr>
               </thead>
               <tbody>
@@ -218,31 +226,32 @@ export function RecommendationsScreen() {
                     <td>{formatRecommendationValue(row)}</td>
                     <td className="table__reasoning">{row.reasoning}</td>
                     <td>{formatMoney(row.expected_impact)}₽</td>
-                    <td>{Math.round(row.confidence * 100)}%</td>
                     <td>{STATUS_LABELS[row.status]}</td>
                     <td>{formatDateTime(row.created_at)}</td>
-                    <td>
-                      {row.status === 'pending' ? (
-                        <div className="row decision-actions">
-                          <Button
-                            variant="success"
-                            disabled={busyId === row.id}
-                            onClick={() => void handleDecision(row.id, true)}
-                          >
-                            Принять
-                          </Button>
-                          <Button
-                            variant="danger"
-                            disabled={busyId === row.id}
-                            onClick={() => void handleDecision(row.id, false)}
-                          >
-                            Отклонить
-                          </Button>
-                        </div>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
+                    {allowDecide && (
+                      <td>
+                        {row.status === 'pending' ? (
+                          <div className="row decision-actions">
+                            <Button
+                              variant="success"
+                              disabled={busyId === row.id}
+                              onClick={() => void handleDecision(row.id, true)}
+                            >
+                              Принять
+                            </Button>
+                            <Button
+                              variant="danger"
+                              disabled={busyId === row.id}
+                              onClick={() => void handleDecision(row.id, false)}
+                            >
+                              Отклонить
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

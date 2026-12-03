@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { getErrorMessage } from '../api/errors'
-import { getSalesAnalytics, listProducts } from '../api/endpoints'
+import { getSalesAnalytics, listProducts, listStores } from '../api/endpoints'
 import { Alert } from '../components/ui/Alert'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
@@ -11,7 +12,12 @@ import { ProductSearchPicker } from '../components/ui/ProductSearchPicker'
 import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
 import { productName } from '../utils/catalog'
+import { axisLabelMaxChars, axisLabelWidth, chartTickFontSize, dayTickInterval, splitChartLabel, weekdayShort } from '../utils/chart'
 import { addDaysISO, formatDate, formatMoney, formatQuantity, todayISO, toNumber } from '../utils/format'
+import { canManageScope } from '../utils/permissions'
+import { useElementWidth } from '../hooks/useElementWidth'
+import { useAuthStore } from '../stores/authStore'
+import { useStoreContext } from '../stores/storeContext'
 import {
   Bar,
   BarChart,
@@ -24,13 +30,21 @@ import {
 } from 'recharts'
 import type { Product, SalesAnalytics, SalesAnalyticsScope } from '../types/api'
 
-type PeriodKey = 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom'
+type PeriodKey =
+  | 'day'
+  | 'week'
+  | 'month'
+  | 'quarter'
+  | 'half_year'
+  | 'year'
+  | 'custom'
 
 const PERIODS: { value: Exclude<PeriodKey, 'custom'>; label: string; days: number }[] = [
   { value: 'day', label: 'День', days: 1 },
   { value: 'week', label: 'Неделя', days: 7 },
   { value: 'month', label: 'Месяц', days: 30 },
   { value: 'quarter', label: 'Квартал', days: 90 },
+  { value: 'half_year', label: 'Полгода', days: 180 },
   { value: 'year', label: 'Год', days: 365 },
 ]
 
@@ -43,18 +57,7 @@ const TOOLTIP_CONTENT_STYLE = {
 }
 const TOOLTIP_TEXT_STYLE = { color: '#0b1026' }
 const TOOLTIP_VALUE_STYLE = { color: '#2563eb', fontWeight: 600 }
-const AXIS_LABEL_WIDTH = 90
-const AXIS_LABEL_MAX_CHARS = 13
 const AXIS_LABEL_LINE_HEIGHT = 13
-const WEEKDAYS = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'] as const
-
-function dayTickInterval(length: number): number {
-  if (length <= 14) return 0
-  if (length <= 30) return 0
-  if (length <= 60) return 1
-  if (length <= 120) return 2
-  return Math.ceil(length / 24) - 1
-}
 
 function periodRange(days: number) {
   return { from: addDaysISO(-(days - 1)), to: todayISO() }
@@ -67,44 +70,6 @@ function formatTooltipValue(value: unknown, name: unknown) {
     </span>,
     String(name),
   ]
-}
-
-function splitChartLabel(label: string): string[] {
-  const lines: string[] = []
-  let current = ''
-  const pushCurrent = () => {
-    if (current !== '') {
-      lines.push(current)
-      current = ''
-    }
-  }
-
-  for (const word of label.split(/\s+/).filter(Boolean)) {
-    let part = word
-    while (part.length > AXIS_LABEL_MAX_CHARS) {
-      pushCurrent()
-      lines.push(part.slice(0, AXIS_LABEL_MAX_CHARS))
-      part = part.slice(AXIS_LABEL_MAX_CHARS)
-    }
-    if (part === '') continue
-    const candidate = current === '' ? part : `${current} ${part}`
-    if (candidate.length <= AXIS_LABEL_MAX_CHARS) {
-      current = candidate
-    } else {
-      pushCurrent()
-      current = part
-    }
-  }
-  pushCurrent()
-  return lines.length === 0 ? [label] : lines
-}
-
-function weekdayShort(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (match === null) return ''
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-  if (Number.isNaN(date.getTime())) return ''
-  return WEEKDAYS[date.getDay()]
 }
 
 function chartPayload(state: unknown): Record<string, unknown> | null {
@@ -137,7 +102,13 @@ export function AnalyticsScreen() {
   const [loading, setLoading] = useState(true)
   const [refreshKey, setRefreshKey] = useState(0)
   const [metricWidth, setMetricWidth] = useState<number>()
+  const [storeName, setStoreName] = useState('')
   const kpiGridRef = useRef<HTMLDivElement | null>(null)
+  const [productsChartRef, productsChartWidth] = useElementWidth<HTMLDivElement>()
+  const [categoriesChartRef, categoriesChartWidth] = useElementWidth<HTMLDivElement>()
+  const [dayChartRef, dayChartWidth] = useElementWidth<HTMLDivElement>()
+  const manageScope = canManageScope(useAuthStore((state) => state.userInfo?.role))
+  const storeId = useStoreContext((state) => state.storeId)
 
   const categories = useMemo(
     () => [...new Set(products.map((product) => product.category))].sort((a, b) => a.localeCompare(b, 'ru')),
@@ -153,6 +124,21 @@ export function AnalyticsScreen() {
       .then(setProducts)
       .catch((err: unknown) => setError(getErrorMessage(err)))
   }, [])
+
+  useEffect(() => {
+    if (storeId === null) return
+    let active = true
+    listStores()
+      .then((stores) => {
+        if (active) setStoreName(stores.find((store) => store.id === storeId)?.name ?? 'Магазин')
+      })
+      .catch(() => {
+        if (active) setStoreName('Магазин')
+      })
+    return () => {
+      active = false
+    }
+  }, [storeId])
 
 
   useLayoutEffect(() => {
@@ -313,8 +299,9 @@ export function AnalyticsScreen() {
     setRefreshKey((key) => key + 1)
   }
 
-  function renderWrappedTick(label: string, x: number, y: number, onClick: () => void) {
-    const lines = splitChartLabel(label)
+  function renderWrappedTick(label: string, x: number, y: number, chartWidth: number | undefined, onClick: () => void) {
+    const lines = splitChartLabel(label, axisLabelMaxChars(chartWidth))
+    const fontSize = chartTickFontSize(chartWidth)
     const startY = -((lines.length - 1) * AXIS_LABEL_LINE_HEIGHT) / 2 + 4
     return (
       <g transform={`translate(${x},${y})`}>
@@ -324,7 +311,7 @@ export function AnalyticsScreen() {
           y={startY}
           textAnchor="end"
           fill="#9aa0c3"
-          fontSize={12}
+          fontSize={fontSize}
           style={{ cursor: 'pointer' }}
           onClick={onClick}
         >
@@ -341,19 +328,22 @@ export function AnalyticsScreen() {
   function renderProductTick({ x = 0, y = 0, index = 0 }: ChartTickProps) {
     const row = byProduct[index]
     if (row === undefined) return <g />
-    return renderWrappedTick(row.name, Number(x), Number(y), () => navigate(`/products/${row.id}`))
+    return renderWrappedTick(row.name, Number(x), Number(y), productsChartWidth, () =>
+      navigate(`/products/${row.id}`),
+    )
   }
 
   function renderCategoryTick({ x = 0, y = 0, index = 0 }: ChartTickProps) {
     const row = byCategory[index]
     if (row === undefined) return <g />
-    return renderWrappedTick(row.category, Number(x), Number(y), () => {
+    return renderWrappedTick(row.category, Number(x), Number(y), categoriesChartWidth, () => {
       setCategory(row.category)
       setProductId('')
     })
   }
 
-  const dayInterval = dayTickInterval(byDay.length)
+  const dayInterval = dayTickInterval(byDay.length, dayChartWidth)
+  const dayTickFontSize = chartTickFontSize(dayChartWidth)
   function renderDayTick({ x = 0, y = 0, index = 0 }: ChartTickProps) {
     const row = byDay[index]
     if (row === undefined) return <g />
@@ -362,17 +352,20 @@ export function AnalyticsScreen() {
     return (
       <g transform={`translate(${tx},${ty + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
-        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={12}>
+        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={dayTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={11}>
+        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={Math.max(8, dayTickFontSize - 1)}>
           {row.weekday}
         </text>
       </g>
     )
   }
 
-  const metricButtonStyle = metricWidth === undefined ? undefined : { width: metricWidth }
+  const metricButtonStyle =
+    metricWidth === undefined
+      ? undefined
+      : ({ '--metric-button-width': `${metricWidth}px` } as CSSProperties)
 
   return (
     <>
@@ -398,16 +391,26 @@ export function AnalyticsScreen() {
           </div>
           <div className="field">
             <span className="field__label">Масштаб</span>
-            <Select
-              label="Масштаб аналитики"
-              value={scope}
-              fullWidth
-              options={[
-                { value: 'store', label: 'Магазин' },
-                { value: 'all', label: 'Все магазины' },
-              ]}
-              onChange={(value) => setScope(value as SalesAnalyticsScope)}
-            />
+            {manageScope ? (
+              <Select
+                label="Масштаб аналитики"
+                value={scope}
+                fullWidth
+                options={[
+                  { value: 'store', label: 'Магазин' },
+                  { value: 'all', label: 'Все магазины' },
+                ]}
+                onChange={(value) => setScope(value as SalesAnalyticsScope)}
+              />
+            ) : (
+              <Select
+                label="Магазин аналитики"
+                value={String(storeId ?? '')}
+                fullWidth
+                disabled
+                options={[{ value: String(storeId ?? ''), label: storeName || 'Магазин' }]}
+              />
+            )}
           </div>
           <div className="field">
             <span className="field__label">Категория</span>
@@ -450,7 +453,7 @@ export function AnalyticsScreen() {
               }}
             />
           </label>
-          <div className="field field--full">
+          <div className="field">
             <span className="field__label">Товар</span>
             <ProductSearchPicker
               label="Товар"
@@ -507,7 +510,7 @@ export function AnalyticsScreen() {
               {byProduct.length === 0 ? (
                 <p className="muted">Нет продаж в выбранном периоде.</p>
               ) : (
-                <div className="chart chart--tall">
+                <div className="chart chart--tall" ref={productsChartRef}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={byProduct}
@@ -517,8 +520,18 @@ export function AnalyticsScreen() {
                       style={{ cursor: 'pointer' }}
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
-                      <XAxis type="number" tick={{ fill: '#9aa0c3', fontSize: 12 }} />
-                      <YAxis type="category" dataKey="name" width={AXIS_LABEL_WIDTH} tick={renderProductTick} tickLine={false} axisLine={false} />
+                      <XAxis
+                        type="number"
+                        tick={{ fill: '#9aa0c3', fontSize: chartTickFontSize(productsChartWidth) }}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={axisLabelWidth(productsChartWidth)}
+                        tick={renderProductTick}
+                        tickLine={false}
+                        axisLine={false}
+                      />
                       <Tooltip
                         contentStyle={TOOLTIP_CONTENT_STYLE}
                         labelStyle={TOOLTIP_TEXT_STYLE}
@@ -549,7 +562,7 @@ export function AnalyticsScreen() {
               {byCategory.length === 0 ? (
                 <p className="muted">Нет данных по категориям.</p>
               ) : (
-                <div className="chart chart--tall">
+                <div className="chart chart--tall" ref={categoriesChartRef}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={byCategory}
@@ -559,8 +572,18 @@ export function AnalyticsScreen() {
                       style={{ cursor: 'pointer' }}
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
-                      <XAxis type="number" tick={{ fill: '#9aa0c3', fontSize: 12 }} />
-                      <YAxis type="category" dataKey="category" width={AXIS_LABEL_WIDTH} tick={renderCategoryTick} tickLine={false} axisLine={false} />
+                      <XAxis
+                        type="number"
+                        tick={{ fill: '#9aa0c3', fontSize: chartTickFontSize(categoriesChartWidth) }}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="category"
+                        width={axisLabelWidth(categoriesChartWidth)}
+                        tick={renderCategoryTick}
+                        tickLine={false}
+                        axisLine={false}
+                      />
                       <Tooltip
                         contentStyle={TOOLTIP_CONTENT_STYLE}
                         labelStyle={TOOLTIP_TEXT_STYLE}
@@ -592,7 +615,7 @@ export function AnalyticsScreen() {
             {byDay.length === 0 ? (
               <p className="muted">Нет продаж в выбранном периоде.</p>
             ) : (
-              <div className="chart chart--wide">
+              <div className="chart chart--wide" ref={dayChartRef}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={byDay}
@@ -610,7 +633,7 @@ export function AnalyticsScreen() {
                       tickMargin={8}
                       interval={dayInterval}
                     />
-                    <YAxis tick={{ fill: '#9aa0c3', fontSize: 12 }} />
+                    <YAxis tick={{ fill: '#9aa0c3', fontSize: dayTickFontSize }} />
                     <Tooltip
                       contentStyle={TOOLTIP_CONTENT_STYLE}
                       labelStyle={TOOLTIP_TEXT_STYLE}

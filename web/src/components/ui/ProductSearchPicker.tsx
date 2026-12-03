@@ -21,15 +21,26 @@ export function ProductSearchPicker({
   allLabel,
   allowEmpty = false,
 }: Props) {
-  const [query, setQuery] = useState('')
-  const [open, setOpen] = useState(false)
-  const [activeIndex, setActiveIndex] = useState(0)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const selected = products.find((product) => String(product.id) === value)
+  const selectedName = selected?.name ?? ''
+  const [query, setQuery] = useState(selectedName)
+  const [syncedValue, setSyncedValue] = useState(value)
+  const [syncedName, setSyncedName] = useState(selectedName)
+  const [open, setOpen] = useState(false)
+  const [activeOverride, setActiveOverride] = useState<number | null>(null)
+  const activeKey = `${value}|${query}|${open}`
+  const [syncedActiveKey, setSyncedActiveKey] = useState(activeKey)
 
-  useEffect(() => {
-    setQuery(selected?.name ?? '')
-  }, [selected?.name, value])
+  if (syncedValue !== value || syncedName !== selectedName) {
+    setSyncedValue(value)
+    setSyncedName(selectedName)
+    setQuery(selectedName)
+  }
+  if (syncedActiveKey !== activeKey) {
+    setSyncedActiveKey(activeKey)
+    setActiveOverride(null)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -51,11 +62,10 @@ export function ProductSearchPicker({
       ? 0
       : filtered.findIndex((product) => String(product.id) === value) + 1
     : filtered.findIndex((product) => String(product.id) === value)
-  const active = optionCount === 0 ? -1 : Math.min(activeIndex, optionCount - 1)
-
-  useEffect(() => {
-    setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0)
-  }, [selectedIndex, open, query])
+  const active =
+    optionCount === 0
+      ? -1
+      : Math.min(activeOverride ?? (selectedIndex >= 0 ? selectedIndex : 0), optionCount - 1)
 
   function selectProduct(product: Product) {
     onChange(String(product.id))
@@ -95,11 +105,11 @@ export function ProductSearchPicker({
             } else if (event.key === 'ArrowDown') {
               event.preventDefault()
               setOpen(true)
-              if (optionCount > 0) setActiveIndex((i) => Math.min((i < 0 ? 0 : i) + 1, optionCount - 1))
+              if (optionCount > 0) setActiveOverride(Math.min(active + 1, optionCount - 1))
             } else if (event.key === 'ArrowUp') {
               event.preventDefault()
               setOpen(true)
-              if (optionCount > 0) setActiveIndex((i) => Math.max((i < 0 ? 0 : i) - 1, 0))
+              if (optionCount > 0) setActiveOverride(Math.max(active - 1, 0))
             } else if (event.key === 'Enter') {
               if (optionCount === 0) return
               event.preventDefault()
@@ -140,7 +150,7 @@ export function ProductSearchPicker({
               role="option"
               aria-selected={value === ''}
               className={`product-picker__option${value === '' ? ' is-selected' : ''}${active === 0 ? ' is-active' : ''}`}
-              onMouseEnter={() => setActiveIndex(0)}
+              onMouseEnter={() => setActiveOverride(0)}
               onMouseDown={(event) => event.preventDefault()}
               onClick={selectEmpty}
             >
@@ -159,7 +169,7 @@ export function ProductSearchPicker({
                   role="option"
                   aria-selected={String(product.id) === value}
                   className={`product-picker__option${String(product.id) === value ? ' is-selected' : ''}${optionIndex === active ? ' is-active' : ''}`}
-                  onMouseEnter={() => setActiveIndex(optionIndex)}
+                  onMouseEnter={() => setActiveOverride(optionIndex)}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => selectProduct(product)}
                 >

@@ -4,14 +4,17 @@
 `services/ai`, запись цены — только `accept_recommendation` (D-08/D-09).
 """
 
+import asyncio
 import json
+import logging
 from decimal import Decimal
 
-from openai import APIError
+from openai import APIError, OpenAIError
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.logging import safe_error_message
 from backend.app.models import (
     PriceHistory,
     PriceRecommendation,
@@ -21,6 +24,28 @@ from backend.app.models import (
 from backend.app.services import wms
 from backend.app.services.ai import agent
 from backend.app.services.calculations import round_money
+
+logger = logging.getLogger(__name__)
+_generation_locks: dict[int, asyncio.Lock] = {}
+
+
+def _generation_lock(store_id: int) -> asyncio.Lock:
+    return _generation_locks.setdefault(store_id, asyncio.Lock())
+
+
+def _log_generation_error(
+    code: str, exc: Exception, product_id: int, store_id: int
+) -> None:
+    logger.error(
+        "recommendation error",
+        extra={
+            "event": "recommendation_error",
+            "error_code": code,
+            "product_id": product_id,
+            "store_id": store_id,
+            "error": safe_error_message(exc),
+        },
+    )
 
 
 class RecommendationError(Exception):
@@ -166,6 +191,7 @@ async def select_candidates(
             await db.scalars(
                 select(PriceRecommendation.product_id).where(
                     PriceRecommendation.store_id == store_id,
+                    PriceRecommendation.status == "pending",
                 )
             )
         ).all()
@@ -188,6 +214,20 @@ async def generate_recommendations(
     product_id: int | None,
     limit: int,
 ) -> list[PriceRecommendation]:
+    """Сериализовать генерацию одного магазина, чтобы не плодить `pending`."""
+    async with _generation_lock(store_id):
+        return await _generate_recommendations(
+            db, store_id=store_id, product_id=product_id, limit=limit
+        )
+
+
+async def _generate_recommendations(
+    db: AsyncSession,
+    *,
+    store_id: int,
+    product_id: int | None,
+    limit: int,
+) -> list[PriceRecommendation]:
     """Проанализировать кандидатов и сохранить `pending`-рекомендации."""
     candidates = await select_candidates(db, store_id=store_id, product_id=product_id)
     created: list[PriceRecommendation] = []
@@ -199,6 +239,7 @@ async def generate_recommendations(
             result = await agent.analyze_product(candidate_id, store_id, db)
         except RuntimeError as exc:
             code = "LLM_NOT_CONFIGURED" if "не настроен" in str(exc) else "LLM_ERROR"
+            _log_generation_error(code, exc, candidate_id, store_id)
             err = RecommendationError(
                 code, str(exc), status_code=503 if code == "LLM_NOT_CONFIGURED" else 502
             )
@@ -208,11 +249,24 @@ async def generate_recommendations(
             continue
         except APIError as exc:
             if getattr(exc, "status_code", None) == 429:
+                _log_generation_error("LLM_RATE_LIMITED", exc, candidate_id, store_id)
                 raise RecommendationError(
                     "LLM_RATE_LIMITED",
                     "Лимит запросов к LLM исчерпан. Повторите попытку позже.",
                     status_code=503,
                 ) from exc
+            _log_generation_error("LLM_ERROR", exc, candidate_id, store_id)
+            err = RecommendationError(
+                "LLM_ERROR",
+                "Ошибка при обращении к LLM. Повторите попытку позже.",
+                status_code=502,
+            )
+            if product_id is not None:
+                raise err from exc
+            errors.append(err)
+            continue
+        except OpenAIError as exc:
+            _log_generation_error("LLM_ERROR", exc, candidate_id, store_id)
             err = RecommendationError(
                 "LLM_ERROR",
                 "Ошибка при обращении к LLM. Повторите попытку позже.",
@@ -223,6 +277,7 @@ async def generate_recommendations(
             errors.append(err)
             continue
         except (json.JSONDecodeError, ValidationError) as exc:
+            _log_generation_error("LLM_INVALID_RESPONSE", exc, candidate_id, store_id)
             err = RecommendationError(
                 "LLM_INVALID_RESPONSE",
                 "LLM не вернула валидный JSON после repair-retry",
@@ -232,21 +287,44 @@ async def generate_recommendations(
                 raise err from exc
             errors.append(err)
             continue
+        except Exception as exc:
+            _log_generation_error("LLM_ERROR", exc, candidate_id, store_id)
+            err = RecommendationError(
+                "LLM_ERROR",
+                "Ошибка при обращении к LLM. Повторите попытку позже.",
+                status_code=502,
+            )
+            if product_id is not None:
+                raise err from exc
+            errors.append(err)
+            continue
 
-        recommended_value = round_money(Decimal(str(result.recommended_value)))
-        recommendation = PriceRecommendation(
-            product_id=candidate_id,
-            store_id=store_id,
-            action_type=result.action_type,
-            recommended_value=recommended_value,
-            reasoning=result.reasoning,
-            confidence=result.confidence,
-            status=("pending" if recommended_value > 0 else "rejected"),
-            expected_impact=round_money(Decimal(str(result.expected_impact))),
-        )
-        db.add(recommendation)
-        created.append(recommendation)
+        for action in result.actions:
+            recommended_value = round_money(Decimal(str(action.recommended_value)))
+            recommendation = PriceRecommendation(
+                product_id=candidate_id,
+                store_id=store_id,
+                action_type=action.action_type,
+                recommended_value=recommended_value,
+                reasoning=action.reasoning,
+                status=("pending" if recommended_value > 0 else "rejected"),
+                expected_impact=round_money(Decimal(str(action.expected_impact))),
+            )
+            recommendation.tool_calls_used = list(result.tool_calls_used)
+            db.add(recommendation)
+            created.append(recommendation)
     if product_id is None and not created and errors:
         raise errors[0]
     await db.flush()
+    logger.info(
+        "recommendations generated",
+        extra={
+            "event": "recommendation_batch",
+            "status": "ok",
+            "store_id": store_id,
+            "product_id": product_id,
+            "created_count": len(created),
+            "errors": len(errors),
+        },
+    )
     return created

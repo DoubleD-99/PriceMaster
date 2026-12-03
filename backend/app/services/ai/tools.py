@@ -5,16 +5,19 @@
 ничего (docs/agents.md, правило 2).
 
 Реестр декораторный (Tool Registry Pattern, §3.2.2): функция, оформленная
-@tool, попадает в REGISTRY и в whitelist для LLM — вызвать можно только её
-(§3.2.5). Сигнатуры — Pydantic-модели (ADR-03); OpenAI-совместимый API
-получает их как JSON Schema через openai_tools_schema().
+@tool, попадает в REGISTRY. LLM видит только AGENT_TOOLS (§3.2.5), а
+скрытые инструменты остаются доступны Python-fallback. Сигнатуры —
+Pydantic-модели (ADR-03); OpenAI-совместимый API получает компактную
+JSON Schema через openai_tools_schema().
 
 Список (§3.2.3):
 - get_stock_level            — остатки по партиям + дни до истечения;
 - get_sales_trend            — средний спрос и тренд за N дней;
 - check_external_factors     — погода, праздник, demand_multiplier;
 - calculate_reorder_amount   — объём закупки (calculations.py);
-- calculate_margin_impact    — ожидаемый эффект смены цены (calculations.py).
+- suggest_price              — цена с максимальной маржой (calculations.py);
+- calculate_margin_impact    — ожидаемый эффект смены цены (calculations.py);
+- calculate_write_off_impact — просроченные партии и убыток по себестоимости.
 
 Все запросы к БД — read-only SELECT с фильтрацией по store_id (изоляция
 магазинов, §3.4); данные инъецируются снаружи (db: AsyncSession), чтобы
@@ -22,6 +25,8 @@
 """
 
 import asyncio
+import logging
+import time
 from collections.abc import Callable, Coroutine
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -31,12 +36,15 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.logging import safe_error_message
 from backend.app.models import ExternalFactor, Inventory, Product, SalesHistory
 from backend.app.models import StoreProduct as StoreProductModel
 from backend.app.services import calculations
 
 # Hard limit на выполнение одного tool call (SDD §3.2.5).
 TOOL_TIMEOUT_SECONDS = 10.0
+
+logger = logging.getLogger(__name__)
 
 
 class ToolSpec:
@@ -55,18 +63,56 @@ class ToolSpec:
         self.func = func
 
     def openai_schema(self) -> dict:
-        """JSON Schema аргументов в формате OpenAI function calling."""
+        """Компактная JSON Schema: контекстные поля подставляет агент."""
+        parameters = self.args_schema.model_json_schema()
+        parameters["required"] = [
+            field
+            for field in parameters.get("required", [])
+            if field not in CONTEXT_FIELDS.get(self.name, ())
+        ]
+
+        def strip_metadata(node: object) -> None:
+            if isinstance(node, dict):
+                node.pop("title", None)
+                node.pop("description", None)
+                for value in node.values():
+                    strip_metadata(value)
+            elif isinstance(node, list):
+                for value in node:
+                    strip_metadata(value)
+
+        strip_metadata(parameters)
         return {
             "type": "function",
             "function": {
                 "name": self.name,
                 "description": self.description,
-                "parameters": self.args_schema.model_json_schema(),
+                "parameters": parameters,
             },
         }
 
 
 REGISTRY: dict[str, ToolSpec] = {}
+
+AGENT_TOOLS = frozenset(
+    {
+        "get_stock_level",
+        "get_sales_trend",
+        "calculate_reorder_amount",
+        "suggest_price",
+        "calculate_write_off_impact",
+    }
+)
+
+CONTEXT_FIELDS: dict[str, tuple[str, ...]] = {
+    "get_stock_level": ("product_id", "store_id"),
+    "get_sales_trend": ("product_id", "store_id"),
+    "check_external_factors": ("store_id", "date"),
+    "calculate_reorder_amount": ("product_id", "store_id"),
+    "suggest_price": ("product_id", "store_id"),
+    "calculate_margin_impact": ("product_id", "store_id", "new_price"),
+    "calculate_write_off_impact": ("product_id", "store_id"),
+}
 
 
 def tool(
@@ -105,13 +151,49 @@ class CalculateReorderAmountArgs(BaseModel):
     store_id: int = Field(description="ID магазина")
 
 
+class SuggestPriceArgs(BaseModel):
+    product_id: int = Field(description="ID товара")
+    store_id: int = Field(description="ID магазина")
+
+
 class CalculateMarginImpactArgs(BaseModel):
     product_id: int = Field(description="ID товара")
     store_id: int = Field(description="ID магазина")
     new_price: float = Field(description="Предлагаемая новая цена")
 
 
+class CalculateWriteOffImpactArgs(BaseModel):
+    product_id: int = Field(description="ID товара")
+    store_id: int = Field(description="ID магазина")
+
+
 # --------------------------------------------------------------------- вызов
+
+
+def _log_tool_call(
+    name: str,
+    args: dict,
+    started: float,
+    *,
+    status: str,
+    result: dict | None = None,
+    error_code: str | None = None,
+    error: BaseException | None = None,
+) -> None:
+    payload: dict[str, object] = {
+        "event": "tool_call",
+        "tool": name,
+        "status": status,
+        "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+        "tool_args": args,
+    }
+    if result is not None:
+        payload["result"] = result
+    if error_code is not None:
+        payload["error_code"] = error_code
+    if error is not None:
+        payload["error"] = safe_error_message(error)
+    logger.info("tool call", extra=payload)
 
 
 async def call_tool(name: str, args: dict, db: AsyncSession) -> dict:
@@ -120,31 +202,82 @@ async def call_tool(name: str, args: dict, db: AsyncSession) -> dict:
     Ошибка данных (нет товара и т.п.) возвращается словарём с error_code,
     чтобы LLM увидела её в tool-результате и не домысливала цифры.
     """
+    started = time.perf_counter()
     spec = REGISTRY.get(name)
     if spec is None:
-        return {
+        result = {
             "error_code": "TOOL_NOT_ALLOWED",
             "message": f"Инструмент '{name}' не в whitelist",
         }
+        _log_tool_call(name, args, started, status="error", result=result)
+        return result
     try:
         parsed = spec.args_schema.model_validate(args)
     except ValidationError as exc:
-        return {"error_code": "TOOL_BAD_ARGUMENTS", "message": str(exc)}
+        result = {"error_code": "TOOL_BAD_ARGUMENTS", "message": str(exc)}
+        _log_tool_call(name, args, started, status="error", result=result)
+        return result
+    safe_args = parsed.model_dump()
     try:
         result = await asyncio.wait_for(
             spec.func(parsed, db), timeout=TOOL_TIMEOUT_SECONDS
         )
     except TimeoutError:
-        return {
+        result = {
             "error_code": "TOOL_TIMEOUT",
             "message": f"Инструмент '{name}' не уложился в {TOOL_TIMEOUT_SECONDS} c",
         }
+        _log_tool_call(name, safe_args, started, status="error", result=result)
+        return result
+    except Exception as exc:
+        _log_tool_call(
+            name,
+            safe_args,
+            started,
+            status="error",
+            error_code=type(exc).__name__,
+            error=exc,
+        )
+        raise
+    _log_tool_call(name, safe_args, started, status="ok", result=result)
     return result
 
 
 def openai_tools_schema() -> list[dict]:
-    """Whitelist инструментов в формате OpenAI API (только реестр, §3.2.5)."""
-    return [spec.openai_schema() for spec in REGISTRY.values()]
+    """Whitelist инструментов для LLM; остальные остаются доступны Python."""
+    return [REGISTRY[name].openai_schema() for name in AGENT_TOOLS if name in REGISTRY]
+
+
+def prepare_tool_args(
+    name: str,
+    args: dict,
+    *,
+    product_id: int,
+    store_id: int,
+    today: str | None = None,
+    suggested_price: float | None = None,
+) -> dict:
+    """Подставить контекст анализа и запретить запрос к другому товару/магазину.
+
+    Провайдер принимает вызовы без product_id/store_id/date/new_price: эти поля
+    помечены необязательными в JSON Schema, но агент заполняет их сам.
+    """
+    prepared = dict(args)
+    spec = REGISTRY.get(name)
+    if spec is None:
+        return prepared
+    fields = spec.args_schema.model_fields
+    if "product_id" in fields:
+        prepared["product_id"] = product_id
+    if "store_id" in fields:
+        prepared["store_id"] = store_id
+    if "date" in fields:
+        prepared.setdefault("date", today or datetime.now(UTC).date().isoformat())
+    if "new_price" in fields:
+        if suggested_price is None:
+            raise ValueError("new_price должен быть best_price из suggest_price")
+        prepared["new_price"] = suggested_price
+    return prepared
 
 
 # --------------------------------------------------------------------- данные
@@ -221,11 +354,7 @@ async def _expiry_risk(
 
 @tool(
     name="get_stock_level",
-    description=(
-        "Текущие остатки товара в магазине: суммарное количество, разбивка "
-        "по партиям с датами годности и минимальный срок до истечения. "
-        "Вызывай перед решением о скидке или закупке."
-    ),
+    description="Остатки по партиям: количество, даты годности, дни до истечения.",
     args_schema=GetStockLevelArgs,
 )
 async def get_stock_level(args: GetStockLevelArgs, db: AsyncSession) -> dict:
@@ -262,10 +391,7 @@ async def get_stock_level(args: GetStockLevelArgs, db: AsyncSession) -> dict:
 
 @tool(
     name="get_sales_trend",
-    description=(
-        "Динамика продаж товара за N дней: сумма, средний дневной спрос и "
-        "тренд (растёт/падает/стабильно) по сравнению двух половин периода."
-    ),
+    description="Продажи за N дней: сумма, средний дневной спрос, тренд.",
     args_schema=GetSalesTrendArgs,
 )
 async def get_sales_trend(args: GetSalesTrendArgs, db: AsyncSession) -> dict:
@@ -312,10 +438,7 @@ async def get_sales_trend(args: GetSalesTrendArgs, db: AsyncSession) -> dict:
 
 @tool(
     name="check_external_factors",
-    description=(
-        "Внешние факторы на дату: погода, праздник/выходной и множитель "
-        "спроса demand_multiplier (>1 — спрос выше обычного)."
-    ),
+    description="Погода, праздник и множитель спроса на дату.",
     args_schema=CheckExternalFactorsArgs,
 )
 async def check_external_factors(
@@ -361,11 +484,7 @@ async def check_external_factors(
 
 @tool(
     name="calculate_reorder_amount",
-    description=(
-        "Объём закупки (штук) для пополнения склада: целевой остаток на срок "
-        "поставки плюс минимальный остаток минус текущий остаток. Считает "
-        "Python-функция — число НЕ придумывай, используй результат как есть."
-    ),
+    description="Объём закупки в штуках на срок поставки.",
     args_schema=CalculateReorderAmountArgs,
 )
 async def calculate_reorder_amount(
@@ -381,7 +500,29 @@ async def calculate_reorder_amount(
         db, args.product_id, args.store_id, calculations.FORECAST_DAYS
     )
     stock = await _total_stock(db, args.product_id, args.store_id)
-    amount = calculations.reorder_amount(avg_daily, stock, min_stock=product.min_stock)
+    price_row = await db.scalar(
+        select(StoreProductModel.current_price).where(
+            StoreProductModel.product_id == args.product_id,
+            StoreProductModel.store_id == args.store_id,
+            StoreProductModel.is_active.is_(True),
+        )
+    )
+    horizon_days = max(
+        calculations.LEAD_TIME_DAYS,
+        min(calculations.FORECAST_DAYS, product.shelf_life_days),
+    )
+    pack_size = max(product.pack_size or 1, 1)
+    amount = calculations.reorder_amount(
+        avg_daily,
+        stock,
+        min_stock=product.min_stock,
+        lead_time_days=calculations.LEAD_TIME_DAYS,
+        pack_size=pack_size,
+        horizon_days=horizon_days,
+    )
+    unit_margin = (
+        calculations.round_money(price_row - product.base_cost) if price_row else 0
+    )
     return {
         "product_id": args.product_id,
         "store_id": args.store_id,
@@ -390,18 +531,90 @@ async def calculate_reorder_amount(
         "current_stock": stock,
         "min_stock": product.min_stock,
         "avg_daily_sales": float(avg_daily),
+        "avg_daily_window_days": calculations.FORECAST_DAYS,
+        "shelf_life_days": product.shelf_life_days,
+        "replenishment_days": horizon_days,
         "lead_time_days": calculations.LEAD_TIME_DAYS,
+        "horizon_demand": float(calculations.round_money(avg_daily * horizon_days)),
+        "target_stock": stock + amount,
+        "pack_size": pack_size,
+        "packs": amount // pack_size,
+        "current_price": float(calculations.round_money(price_row or 0)),
+        "base_cost": float(calculations.round_money(product.base_cost)),
+        "unit_margin": float(unit_margin),
+        "expected_impact": float(calculations.round_money(unit_margin * amount)),
+    }
+
+
+@tool(
+    name="suggest_price",
+    description="Лучшая цена по марже за горизонт прогноза — брать из best_price.",
+    args_schema=SuggestPriceArgs,
+)
+async def suggest_price(args: SuggestPriceArgs, db: AsyncSession) -> dict:
+    product = await db.get(Product, args.product_id)
+    if product is None:
+        return {
+            "error_code": "PRODUCT_NOT_FOUND",
+            "message": f"Товар id={args.product_id} не найден",
+        }
+    price_row = await db.scalar(
+        select(StoreProductModel.current_price).where(
+            StoreProductModel.product_id == args.product_id,
+            StoreProductModel.store_id == args.store_id,
+            StoreProductModel.is_active.is_(True),
+        )
+    )
+    if price_row is None:
+        return {
+            "error_code": "PRICE_NOT_FOUND",
+            "message": (
+                f"Для товара id={args.product_id} в магазине "
+                f"id={args.store_id} нет активной цены"
+            ),
+        }
+    avg_daily = await _avg_daily_sales(
+        db, args.product_id, args.store_id, calculations.FORECAST_DAYS
+    )
+    today = datetime.now(UTC).date()
+    multiplier = await _demand_multiplier(db, args.store_id, today)
+    total_stock, at_risk_quantity = await _expiry_risk(
+        db, args.product_id, args.store_id, today
+    )
+    best_price, best_impact, scored = calculations.suggest_price(
+        product.base_cost,
+        price_row,
+        avg_daily,
+        multiplier,
+        total_stock=total_stock,
+        at_risk_quantity=at_risk_quantity,
+    )
+    top = sorted(scored, key=lambda item: item["expected_impact"], reverse=True)[:3]
+    return {
+        "product_id": args.product_id,
+        "store_id": args.store_id,
+        "base_cost": float(calculations.round_money(product.base_cost)),
+        "current_price": float(calculations.round_money(price_row)),
+        "best_price": float(best_price),
+        "best_impact": float(best_impact),
+        "avg_daily_sales": float(avg_daily),
+        "demand_multiplier": float(multiplier),
+        "forecast_days": calculations.FORECAST_DAYS,
+        "total_stock": total_stock,
+        "at_risk_quantity": at_risk_quantity,
+        "candidates": [
+            {
+                "price": float(item["price"]),
+                "expected_impact": float(item["expected_impact"]),
+            }
+            for item in top
+        ],
     }
 
 
 @tool(
     name="calculate_margin_impact",
-    description=(
-        "Ожидаемый эффект (в деньгах за горизонт прогноза) от смены цены на "
-        "new_price при текущем спросе, внешних факторах и риске списания "
-        "партий с коротким сроком годности. Считает Python-функция — число "
-        "НЕ придумывай, используй результат как есть."
-    ),
+    description="Эффект смены цены за горизонт прогноза, включая риск списания партий.",
     args_schema=CalculateMarginImpactArgs,
 )
 async def calculate_margin_impact(
@@ -464,4 +677,46 @@ async def calculate_margin_impact(
         "total_stock": total_stock,
         "at_risk_quantity": at_risk_quantity,
         "expected_impact": float(impact),
+    }
+
+
+@tool(
+    name="calculate_write_off_impact",
+    description="Просроченные партии и убыток по себестоимости.",
+    args_schema=CalculateWriteOffImpactArgs,
+)
+async def calculate_write_off_impact(
+    args: CalculateWriteOffImpactArgs, db: AsyncSession
+) -> dict:
+    product = await db.get(Product, args.product_id)
+    if product is None:
+        return {
+            "error_code": "PRODUCT_NOT_FOUND",
+            "message": f"Товар id={args.product_id} не найден",
+        }
+    today = datetime.now(UTC).date()
+    rows = (
+        await db.execute(
+            select(Inventory.quantity, Inventory.expiry_date).where(
+                Inventory.product_id == args.product_id,
+                Inventory.store_id == args.store_id,
+                Inventory.quantity > 0,
+                Inventory.expiry_date < today,
+            )
+        )
+    ).all()
+    expired_quantity = sum(quantity for quantity, _ in rows)
+    unit_cost = calculations.round_money(product.base_cost)
+    return {
+        "product_id": args.product_id,
+        "store_id": args.store_id,
+        "expired_quantity": expired_quantity,
+        "expired_batches": [
+            {"quantity": quantity, "expiry_date": expiry.isoformat()}
+            for quantity, expiry in rows
+        ],
+        "unit_cost": float(unit_cost),
+        "expected_impact": float(
+            calculations.round_money(Decimal(-expired_quantity) * unit_cost)
+        ),
     }

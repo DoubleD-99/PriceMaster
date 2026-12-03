@@ -6,10 +6,11 @@
 - clean_tables (function, autouse) — очистка таблиц перед каждым тестом,
   чтобы тесты были независимы;
 - api_client — httpx.AsyncClient (ASGITransport) против backend.app.main.app;
-- auth_client — api_client, залогиненный через POST /auth/login;
+- auth_client — api_client, залогиненный администратором сети через POST /auth/login;
 - shop — 2 магазина + 2 товара + штрихкоды (минимальные данные WMS);
 - mock_llm — заглушка вызова LLM (для интеграционного теста «API → агент»
-  без реальной модели, SDD, раздел 6).
+  без реальной модели, SDD, раздел 6);
+- no_real_llm (autouse) — обнуляет LLM_API_URL, чтобы тест не ушёл в сеть.
 
 Все фикстуры и тесты работают в одном event loop (см. pytest.ini):
 engine SQLAlchemy создаёт соединения в нем же — без конфликтов циклов.
@@ -25,12 +26,21 @@ import pytest_asyncio
 from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-# Test-only secrets: config validates non-default values at import time.
+# Test-only secret: config validates non-default value at import time.
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-0123456789abcdef")
-os.environ.setdefault("ACCESS_KEY", "test-access-key")
 
 from backend.app.core.config import settings
-from backend.app.core.rate_limit import login_limiter
+from backend.app.core.passwords import hash_password
+from backend.app.core.rate_limit import login_limiter, request_limiter
+from backend.app.core.roles import Role
+from tests.credentials import (
+    NETWORK_ADMIN_PASSWORD,
+    NETWORK_ADMIN_USERNAME,
+    STORE_ADMIN_PASSWORD,
+    STORE_ADMIN_USERNAME,
+    STOREKEEPER_PASSWORD,
+    STOREKEEPER_USERNAME,
+)
 
 # Тестовая БД — отдельная от dev: make test не трогает разработческие данные.
 # ВАЖНО: пропатчить settings ДО импорта db.session (engine создаётся при импорте).
@@ -53,10 +63,12 @@ from backend.app.models import (
     SalesHistory,
     Store,
     StoreProduct,
+    User,
 )
 
 # Дочерние таблицы — перед родительскими (FK restrict).
 DATA_TABLES = [
+    User,
     PriceHistory,
     PriceRecommendation,
     Inventory,
@@ -107,11 +119,19 @@ async def clean_tables(db_schema):
 
 
 @pytest.fixture(autouse=True)
-def reset_login_limiter():
-    """Не давать лимиту логина протекать между тестами."""
+def reset_limiters():
+    """Не давать лимитам протекать между тестами."""
     login_limiter.reset()
+    request_limiter.reset()
     yield
     login_limiter.reset()
+    request_limiter.reset()
+
+
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    """Запретить непреднамеренные сетевые вызовы к LLM из тестов."""
+    monkeypatch.setattr(settings, "LLM_API_URL", "")
 
 
 @pytest_asyncio.fixture
@@ -158,6 +178,31 @@ async def shop(db_schema) -> dict:
                 Barcode(product_id=products[1].id, code="4600000000002"),
             ]
         )
+        session.add_all(
+            [
+                User(
+                    username=STOREKEEPER_USERNAME,
+                    password_hash=hash_password(STOREKEEPER_PASSWORD),
+                    role=Role.STOREKEEPER.value,
+                    store_id=stores[0].id,
+                    is_active=True,
+                ),
+                User(
+                    username=STORE_ADMIN_USERNAME,
+                    password_hash=hash_password(STORE_ADMIN_PASSWORD),
+                    role=Role.STORE_ADMIN.value,
+                    store_id=stores[0].id,
+                    is_active=True,
+                ),
+                User(
+                    username=NETWORK_ADMIN_USERNAME,
+                    password_hash=hash_password(NETWORK_ADMIN_PASSWORD),
+                    role=Role.NETWORK_ADMIN.value,
+                    store_id=None,
+                    is_active=True,
+                ),
+            ]
+        )
         await session.commit()
         return {
             "store_ids": [s.id for s in stores],
@@ -167,9 +212,13 @@ async def shop(db_schema) -> dict:
 
 @pytest_asyncio.fixture
 async def auth_client(api_client, shop) -> httpx.AsyncClient:
-    """api_client с валидным JWT (все магазины из shop)."""
+    """api_client с валидным JWT администратора сети."""
     response = await api_client.post(
-        "/auth/login", json={"access_key": settings.ACCESS_KEY}
+        "/auth/login",
+        json={
+            "username": NETWORK_ADMIN_USERNAME,
+            "password": NETWORK_ADMIN_PASSWORD,
+        },
     )
     assert response.status_code == 200, response.text
     api_client.headers["Authorization"] = f"Bearer {response.json()['token']}"

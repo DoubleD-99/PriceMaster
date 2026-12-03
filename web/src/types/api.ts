@@ -1,14 +1,44 @@
 export type DecimalString = string
 
+export type Role = 'storekeeper' | 'store_admin' | 'network_admin'
+
 export type UserInfo = {
   user_id: number
   username: string
+  role: Role
+  store_id: number | null
   store_ids: number[]
 }
 
 export type TokenResponse = {
   token: string
   user_info: UserInfo
+}
+
+export type PasswordChangeRequest = {
+  current_password: string
+  new_password: string
+}
+
+export type UserRecord = {
+  id: number
+  username: string
+  role: Role
+  store_id: number | null
+  is_active: boolean
+}
+
+export type UserCreateRequest = {
+  username: string
+  password: string
+  role: Role
+  store_id: number | null
+}
+
+export type UserUpdateRequest = {
+  role?: Role
+  store_id?: number | null
+  is_active?: boolean
 }
 
 export type Store = {
@@ -25,6 +55,7 @@ export type Product = {
   base_cost: DecimalString
   shelf_life_days: number
   min_stock: number
+  pack_size: number
 }
 
 export type InventoryItem = {
@@ -96,10 +127,10 @@ export type Recommendation = {
   current_price: DecimalString | null
   current_stock: number | null
   reasoning: string
-  confidence: number
   status: RecommendationStatus
   expected_impact: DecimalString
   created_at: string
+  tool_calls_used: string[]
 }
 
 export type RecommendationGenerateRequest = {

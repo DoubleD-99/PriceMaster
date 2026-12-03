@@ -22,6 +22,7 @@ PriceMaster — система агентного динамического ц�
 - Списание: фиксация убытка (порча, истечение срока) с обязательной причиной.
 - Учёт остатков с разбивкой по партиям; алёрты за N дней до истечения срока.
 - Минимальные остатки: порог `min_stock` на уровне `product_id + store_id`.
+- Рекомендация закупки учитывает срок годности и кратность упаковки `pack_size`.
 - Поиск товара по штрихкоду через API и камеру PWA.
 - Списание партий — по FIFO: раньше истекает — раньше списывается.
 
@@ -31,7 +32,10 @@ PriceMaster — система агентного динамического ц�
 - Общий каталог `products`.
 - Все транзакционные таблицы содержат `store_id`: `inventory`, `sales_history`,
   `price_history`, `price_recommendations`.
-- Пользователь видит только данные выбранного магазина.
+- Пользователь видит только данные закреплённого или выбранного магазина.
+- Кладовщик и администратор магазина закреплены за одним магазином;
+  администратор сети видит все магазины и выбирает текущий.
+- Выбор магазина доступен только администратору сети.
 
 ### 2.3. AI-модуль
 
@@ -41,20 +45,24 @@ PriceMaster — система агентного динамического ц�
   `docs/agents.md` и `docs/SDD.md` §3.2.
 - Обязательное поле рекомендации — `expected_impact` (методика — SDD §6.3).
 - Триггеры: кнопка «Анализ» (`POST /recommendations/generate`) и события
-  `quantity < min_stock`, `expiry_date < 3 дней`.
+  `quantity < min_stock`, `expiry_date < 3 дней`. Кнопка доступна администратору
+  магазина и администратору сети; кладовщик видит рекомендации только для чтения.
 
 ### 2.4. PWA
 
 Экраны:
 
-1. **Auth** — ввод Access Key.
-2. **Store Selector** — выбор магазина.
+1. **Auth** — ввод логина и пароля.
+2. **Store Selector** — выбор магазина (только администратор сети).
 3. **Dashboard Home** — KPI дня, топ-3 рекомендации, алёрты по срокам.
-4. **Recommendations List** — список с кнопками «Принять»/«Отклонить».
-5. **Product Card** — цена, остатки по партиям, история цен, график продаж.
+4. **Recommendations List** — список; «Принять»/«Отклонить» только администраторам.
+5. **Product Card** — цена, остатки по партиям, история цен, график продаж;
+   «Анализ товара» только администраторам.
 6. **Scanner** — камера; после скана — карточка товара или форма приёмки.
 7. **Stock Operations** — формы приёмки и списания.
-8. **Analytics** — графики истории цен и продаж.
+8. **Analytics** — графики продаж; экран доступен администраторам, переключатель
+   «Все магазины» — только администратору сети.
+9. **Settings** — профиль и смена пароля; смена магазина убрана.
 
 Требования: единый React + Vite, Mobile-first, PWA manifest (установка на
 главный экран), адаптивность на iOS Safari и Android Chrome.
@@ -63,7 +71,8 @@ PriceMaster — система агентного динамического ц�
 
 - `GET /analytics/sales`: история продаж для графиков; метрики разделены на
   выручку и прибыль, доступны фильтры периода (день, неделя, месяц, квартал,
-  год), категории и товара, а также переключатель магазин/все магазины.
+  полгода, год), категории и товара, а также переключатель магазин/все магазины.
+  `scope=all` доступен только администратору сети.
 
 ## 3. API
 
@@ -72,7 +81,10 @@ PriceMaster — система агентного динамического ц�
 
 | Метод | Путь | Назначение |
 |---|---|---|
-| POST | `/auth/login` | Выдача JWT по `access_key` |
+| POST | `/auth/login` | Выдача access-токена и refresh-cookie по логину/паролю |
+| POST | `/auth/refresh` | Обновление access-токена по refresh-cookie |
+| POST | `/auth/password` | Смена пароля текущего пользователя |
+| POST | `/auth/logout` | Очистка refresh-cookie |
 | GET | `/stores` | Список доступных магазинов |
 | GET | `/products` | Каталог товаров |
 | GET | `/inventory` | Остатки с разбивкой по партиям |
@@ -83,33 +95,55 @@ PriceMaster — система агентного динамического ц�
 | GET | `/recommendations` | Список рекомендаций |
 | POST | `/recommendations/{id}/accept` | Принять рекомендацию |
 | GET | `/analytics/sales` | Выручка, прибыль и группировки продаж |
+| GET/POST | `/users` | Список и создание пользователей сети |
+| PATCH/DELETE | `/users/{id}` | Блокировка, смена роли/магазина, удаление пользователя |
 
 Дополнительные эндпоинты, добавленные решением команды (не входят в исходное
 ТЗ): `POST /recommendations/{id}/reject`, `GET /inventory/alerts`,
 `GET /products/{id}/price` и `GET /products/{id}/price-history` — см.
 `docs/project-decision.md` D-09, D-10 и `docs/TODO.md` B-18.
 
+`POST /recommendations/generate`, `accept` и `reject` доступны администратору
+магазина и администратору сети; `GET /recommendations` доступен всем ролям.
 Тела запросов, ответы и коды ошибок для рекомендаций и алертов — `docs/SDD.md` §6.4–6.5.
+
+Роли: `storekeeper` (кладовщик), `store_admin` (администратор магазина),
+`network_admin` (администратор сети). Кладовщик видит дашборд, склад, карточку
+товара и рекомендации без запуска анализа и принятия решений.
 
 ## 4. Данные
 
-9 таблиц: `stores`, `products`, `store_products`, `barcodes`, `inventory`,
-`sales_history`, `price_history`, `external_factors`, `price_recommendations`.
+10 таблиц: `stores`, `products`, `store_products`, `barcodes`, `inventory`,
+`sales_history`, `price_history`, `external_factors`, `price_recommendations`,
+`users`.
 
 Актуальные модели и ограничения — `backend/app/models/__init__.py`.
 Ключевые требования:
 
-- `store_id` во всех транзакционных таблицах;
+- `store_id` во всех транзакционных таблицах и в `users` (nullable для администратора сети);
+- `users.role` — одна из трёх ролей; пароль хранится как argon2-хеш;
 - `price_history.recommendation_id` — nullable FK на рекомендацию;
 - `inventory.quantity >= 0`;
 - внешние ключи на `products`/`stores` — `ON DELETE RESTRICT`.
 
 ## 5. Безопасность
 
-- `ACCESS_KEY` — первичный вход, используется только для выдачи JWT.
-- JWT содержит `sub` и `store_ids`; хранится на клиенте согласно SDD §4.1.
+- Вход по логину и паролю; пароли хранятся argon2-хешами в `users`, учётные
+  записи создаются `python -m backend.create_user` или администратором сети из UI.
+  `network_admin` всегда должен существовать (seed восстанавливает его при пустой БД).
+- JWT содержит `sub`, `username`, `role`, `store_id`, `store_ids`, `type`, `jti`,
+  `ver`, `iss` и `aud`; access-токен хранится на клиенте согласно SDD §4.1,
+  refresh-токен — в HttpOnly-cookie с `SameSite=Lax|Strict`.
+- Смена пароля и logout увеличивают `users.token_version`: прежние access- и
+  refresh-токены становятся недействительными.
 - `X-Store-ID` сверяется со списком магазинов токена: чужой магазин → 403.
-- Секреты (`JWT_SECRET_KEY`, `ACCESS_KEY`, `LLM_API_KEY`) не хранятся в коде.
+- Запуск анализа, решения по рекомендациям и `scope=all` проверяются по роли:
+  insufficient rights → 403.
+- Частота запросов ограничена: вход — отдельный лимитер, refresh и
+  `/recommendations/generate` — свои квоты, остальные маршруты — общая квота.
+  Кросс-сайтовые POST `/auth/refresh` и `/auth/logout` проверяют `Origin`.
+- Секреты (`JWT_SECRET_KEY`, пароли пользователей, `LLM_API_KEY`) не хранятся в
+  коде; тексты ошибок маскируют ключи провайдеров перед логированием.
 
 ## 6. Переменные окружения
 
@@ -120,9 +154,21 @@ PriceMaster — система агентного динамического ц�
 | `LLM_API_KEY` | Ключ внешнего API |
 | `LLM_MODEL` | Имя модели |
 | `LLM_TIMEOUT_SECONDS` | Таймаут одного HTTP-запроса к LLM |
+| `LLM_TOTAL_TIMEOUT_SECONDS` | Общий бюджет анализа: tool calls + repair |
 | `LLM_MAX_RETRIES` | Повторы сетевых ошибок/5xx клиента LLM |
 | `JWT_SECRET_KEY` | Секрет подписи JWT |
-| `ACCESS_KEY` | Мастер-ключ первичного входа |
+| `ACCESS_TOKEN_TTL_MINUTES` | TTL access-токена (по умолчанию 15) |
+| `REFRESH_TOKEN_TTL_DAYS` | TTL refresh-токена (по умолчанию 30) |
+| `AUTH_COOKIE_SECURE` | Флаг `Secure` для refresh-cookie |
+| `AUTH_COOKIE_SAMESITE` | Атрибут `SameSite` refresh-cookie (`lax` или `strict`) |
+| `ALLOWED_ORIGINS` | Разрешённые origin для cookie-эндпоинтов |
+| `APP_ENV` | Профиль окружения; `prod` отключает `/docs`, `/redoc`, `/openapi.json` |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECONDS` / `LOGIN_LOCKOUT_SECONDS` | Лимит попыток входа |
+| `RATE_LIMIT_ENABLED` | Включить общий rate-limit middleware |
+| `RATE_LIMIT_GENERAL_PER_MINUTE` | Общая квота запросов на IP |
+| `RATE_LIMIT_REFRESH_PER_MINUTE` | Квота `/auth/refresh` на IP |
+| `RATE_LIMIT_GENERATE_PER_MINUTE` | Квота `/recommendations/generate` на IP |
+| `TRUST_PROXY_HEADERS` | Доверять `X-Forwarded-For` при определении IP |
 
 Полный пример — `.env.example`.
 

@@ -30,13 +30,13 @@ export function getLoginErrorMessage(error: unknown): string {
   if (code === 'RATE_LIMITED') {
     return 'Слишком много попыток входа. Попробуйте позже.'
   }
-  if (code === 'INVALID_ACCESS_KEY') {
-    return 'Неверный ключ доступа.'
+  if (code === 'INVALID_CREDENTIALS') {
+    return 'Неверный логин или пароль.'
   }
   if (isAxiosError(error)) {
     const status = error.response?.status
     if (status === 401) {
-      return 'Неверный ключ доступа.'
+      return 'Неверный логин или пароль.'
     }
     if (status !== undefined && status >= 500) {
       return 'Сервис входа временно недоступен. Попробуйте позже.'

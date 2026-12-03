@@ -1,6 +1,8 @@
 """Integration-тесты контракта рекомендаций и алертов (SDD §6.4–6.5)."""
 
+import asyncio
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -16,7 +18,7 @@ from backend.app.models import (
     SalesHistory,
     StoreProduct,
 )
-from backend.app.schemas.ai import AIRecommendationResponse
+from backend.app.schemas.ai import AIAction, AIRecommendationResponse
 from backend.app.services import calculations
 
 
@@ -48,7 +50,6 @@ async def _add_recommendation(
             action_type=action_type,
             recommended_value=Decimal(value),
             reasoning="Тестовая рекомендация",
-            confidence=0.8,
             status=status,
             expected_impact=Decimal("10.00"),
         )
@@ -217,11 +218,14 @@ async def test_generate_uses_pipeline_and_mock_agent(
         client=None,
     ) -> AIRecommendationResponse:
         return AIRecommendationResponse(
-            action_type="price_change",
-            recommended_value=95.0,
-            reasoning="Тестовый ответ агента",
-            confidence=0.9,
-            expected_impact=12.5,
+            actions=[
+                AIAction(
+                    action_type="price_change",
+                    recommended_value=95.0,
+                    reasoning="Тестовый ответ агента",
+                    expected_impact=12.5,
+                )
+            ],
             tool_calls_used=["get_stock_level"],
         )
 
@@ -293,22 +297,14 @@ async def test_generate_api_to_agent_with_mock_llm(
     expected_impact = calculations.margin_impact(
         base_cost=Decimal("65.00"),
         current_price=Decimal("100.00"),
-        new_price=Decimal("90.00"),
+        new_price=Decimal("120.00"),
         avg_daily_sales=Decimal(2),
     )
     mock_llm.queue_tool_call(
-        "calculate_margin_impact",
-        {"product_id": product_id, "store_id": store_id, "new_price": "90.00"},
+        "suggest_price", {"product_id": product_id, "store_id": store_id}
     )
     mock_llm.queue_final(
-        {
-            "action_type": "price_change",
-            "recommended_value": 90.0,
-            "reasoning": "Скидка ускорит продажи",
-            "confidence": 0.8,
-            "expected_impact": float(expected_impact),
-            "tool_calls_used": [],
-        }
+        {"actions": [{"action_type": "price_change", "recommended_value": 90.0}]}
     )
     monkeypatch.setattr("backend.app.services.ai.agent.make_client", lambda: mock_llm)
 
@@ -321,6 +317,7 @@ async def test_generate_api_to_agent_with_mock_llm(
     assert response.status_code == 200, response.text
     row = response.json()[0]
     assert row["product_id"] == product_id
+    assert Decimal(str(row["recommended_value"])) == Decimal("120.00")
     assert Decimal(str(row["expected_impact"])) == expected_impact
 
     tool_messages = [
@@ -330,5 +327,66 @@ async def test_generate_api_to_agent_with_mock_llm(
     ]
     tool_results = [json.loads(message["content"]) for message in tool_messages]
     assert any(
-        result["expected_impact"] == float(expected_impact) for result in tool_results
+        result.get("expected_impact", result.get("best_impact"))
+        == float(expected_impact)
+        for result in tool_results
     )
+    assert row["tool_calls_used"] == ["suggest_price", "calculate_margin_impact"]
+
+
+async def test_generate_fallback_tools_are_logged_and_returned(
+    auth_client, shop, mock_llm, monkeypatch, caplog
+) -> None:
+    store_id, product_id = shop["store_ids"][0], shop["product_ids"][0]
+    await _add_store_product(product_id, store_id, "100.00")
+    mock_llm.queue_final(
+        {"actions": [{"action_type": "price_change", "recommended_value": 100.0}]}
+    )
+    monkeypatch.setattr("backend.app.services.ai.agent.make_client", lambda: mock_llm)
+
+    with caplog.at_level(logging.INFO):
+        response = await auth_client.post(
+            "/recommendations/generate",
+            json={"product_id": product_id},
+            headers=_headers(store_id),
+        )
+
+    assert response.status_code == 200, response.text
+    row = response.json()[0]
+    assert row["tool_calls_used"] == ["suggest_price", "calculate_margin_impact"]
+    assert any(
+        record.event == "tool_call" and record.tool == "suggest_price"
+        for record in caplog.records
+    )
+
+
+async def test_concurrent_generate_is_serialized_per_store(
+    auth_client, shop, monkeypatch
+) -> None:
+    store_id, product_id = shop["store_ids"][0], shop["product_ids"][0]
+    await _add_store_product(product_id, store_id, "100.00")
+    active = 0
+    max_active = 0
+
+    async def fake_analyze(product_id, store_id, db):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.05)
+        active -= 1
+        return AIRecommendationResponse(actions=[])
+
+    monkeypatch.setattr("backend.app.services.ai.agent.analyze_product", fake_analyze)
+    responses = await asyncio.gather(
+        *(
+            auth_client.post(
+                "/recommendations/generate",
+                json={},
+                headers=_headers(store_id),
+            )
+            for _ in range(2)
+        )
+    )
+
+    assert [response.status_code for response in responses] == [200, 200]
+    assert max_active == 1

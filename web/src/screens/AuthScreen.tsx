@@ -9,13 +9,14 @@ import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { useAuthStore } from '../stores/authStore'
-import { useStoreContext } from '../stores/storeContext'
+import { resolveStoreIdForSession, useStoreContext } from '../stores/storeContext'
 
 export function AuthScreen() {
   const navigate = useNavigate()
   const login = useAuthStore((state) => state.login)
   const setStoreId = useStoreContext((state) => state.setStoreId)
-  const [accessKey, setAccessKey] = useState('')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -24,10 +25,11 @@ export function AuthScreen() {
     setLoading(true)
     setError(null)
     try {
-      const result = await loginRequest(accessKey)
-      login(result.token)
-      setStoreId(null)
-      navigate('/select-store')
+      const result = await loginRequest(username, password)
+      const storeId = resolveStoreIdForSession(result.user_info)
+      login(result.token, result.user_info)
+      setStoreId(storeId)
+      navigate(storeId === null ? '/select-store' : '/dashboard')
     } catch (err) {
       setError(getLoginErrorMessage(err))
     } finally {
@@ -38,14 +40,23 @@ export function AuthScreen() {
   return (
     <main className="screen screen--center">
       <Card title="PriceMaster">
-        <p className="muted">Введите ключ доступа</p>
+        <p className="muted">Войдите по логину и паролю</p>
         <form className="stack" onSubmit={handleSubmit}>
           <Input
+            type="text"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            placeholder="Логин"
+            autoComplete="username"
+            required
+          />
+          <Input
             type="password"
-            value={accessKey}
-            onChange={(event) => setAccessKey(event.target.value)}
-            placeholder="Access Key"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Пароль"
             autoComplete="current-password"
+            required
           />
           {error && <Alert type="error">{error}</Alert>}
           <Button type="submit" disabled={loading}>

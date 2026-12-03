@@ -17,6 +17,7 @@ import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
+import { dayLabel, dayTickInterval, chartTickFontSize, weekdayShort } from '../utils/chart'
 import {
   addDaysISO,
   formatDate,
@@ -27,6 +28,9 @@ import {
   toNumber,
 } from '../utils/format'
 import { ACTION_LABELS } from '../utils/recommendations'
+import { canAnalyze } from '../utils/permissions'
+import { useElementWidth } from '../hooks/useElementWidth'
+import { useAuthStore } from '../stores/authStore'
 import {
   Area,
   AreaChart,
@@ -54,34 +58,21 @@ const TOOLTIP_CONTENT_STYLE = {
 }
 const TOOLTIP_TEXT_STYLE = { color: '#0b1026' }
 const TOOLTIP_VALUE_STYLE = { color: '#2563eb', fontWeight: 600 }
-const WEEKDAYS = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'] as const
 
-function weekdayShort(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (match === null) return ''
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-  if (Number.isNaN(date.getTime())) return ''
-  return WEEKDAYS[date.getDay()]
-}
-
-function dayLabel(value: string): string {
-  return `${value.slice(8, 10)}.${value.slice(5, 7)}`
-}
-
-function dayTickInterval(length: number): number {
-  if (length <= 14) return 0
-  if (length <= 30) return 0
-  if (length <= 60) return 1
-  if (length <= 120) return 2
-  return Math.ceil(length / 24) - 1
-}
-
-type PeriodKey = 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom'
+type PeriodKey =
+  | 'day'
+  | 'week'
+  | 'month'
+  | 'quarter'
+  | 'half_year'
+  | 'year'
+  | 'custom'
 const PERIODS: { value: Exclude<PeriodKey, 'custom'>; label: string; days: number }[] = [
   { value: 'day', label: 'День', days: 1 },
   { value: 'week', label: 'Неделя', days: 7 },
   { value: 'month', label: 'Месяц', days: 30 },
   { value: 'quarter', label: 'Квартал', days: 90 },
+  { value: 'half_year', label: 'Полгода', days: 180 },
   { value: 'year', label: 'Год', days: 365 },
 ]
 
@@ -116,6 +107,9 @@ export function ProductCardScreen() {
   const [period, setPeriod] = useState<PeriodKey>('month')
   const [dateFrom, setDateFrom] = useState(() => periodRange(30).from)
   const [dateTo, setDateTo] = useState(() => periodRange(30).to)
+  const [salesChartRef, salesChartWidth] = useElementWidth<HTMLDivElement>()
+  const [priceChartRef, priceChartWidth] = useElementWidth<HTMLDivElement>()
+  const allowAnalyze = canAnalyze(useAuthStore((state) => state.userInfo?.role))
 
   const id = Number(productId)
 
@@ -236,34 +230,36 @@ export function ProductCardScreen() {
       }
     })
 
-  const salesDayInterval = dayTickInterval(chartData.length)
+  const salesDayInterval = dayTickInterval(chartData.length, salesChartWidth)
+  const salesTickFontSize = chartTickFontSize(salesChartWidth)
   function renderDayTick({ x = 0, y = 0, index = 0 }: { x?: number | string; y?: number | string; index?: number }) {
     const row = chartData[index]
     if (row === undefined) return <g />
     return (
       <g transform={`translate(${Number(x)},${Number(y) + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
-        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={12}>
+        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={salesTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={11}>
+        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={Math.max(8, salesTickFontSize - 1)}>
           {row.weekday}
         </text>
       </g>
     )
   }
 
-  const priceDayInterval = dayTickInterval(priceChartData.length)
+  const priceDayInterval = dayTickInterval(priceChartData.length, priceChartWidth)
+  const priceTickFontSize = chartTickFontSize(priceChartWidth)
   function renderPriceDayTick({ x = 0, y = 0, index = 0 }: { x?: number | string; y?: number | string; index?: number }) {
     const row = priceChartData[index]
     if (row === undefined) return <g />
     return (
       <g transform={`translate(${Number(x)},${Number(y) + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
-        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={12}>
+        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={priceTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={11}>
+        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={Math.max(8, priceTickFontSize - 1)}>
           {row.weekday}
         </text>
       </g>
@@ -295,9 +291,11 @@ export function ProductCardScreen() {
           >
             Списание
           </Button>
-          <Button className="btn--highlight" onClick={() => void handleAnalyze()} disabled={busy}>
-            {busy ? 'Анализ…' : 'Анализ товара'}
-          </Button>
+          {allowAnalyze && (
+            <Button className="btn--highlight" onClick={() => void handleAnalyze()} disabled={busy}>
+              {busy ? 'Анализ…' : 'Анализ товара'}
+            </Button>
+          )}
         </div>
       </div>
       {error && <Alert type="error">{error}</Alert>}
@@ -371,7 +369,7 @@ export function ProductCardScreen() {
         {chartData.length === 0 ? (
           <p className="muted">Продаж за выбранный период нет.</p>
         ) : (
-          <div className="chart">
+          <div className="chart" ref={salesChartRef}>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -24, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
@@ -384,7 +382,7 @@ export function ProductCardScreen() {
                   tickMargin={8}
                   interval={salesDayInterval}
                 />
-                <YAxis tick={{ fill: '#9aa0c3', fontSize: 12 }} />
+                <YAxis tick={{ fill: '#9aa0c3', fontSize: salesTickFontSize }} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}
                   labelStyle={TOOLTIP_TEXT_STYLE}
@@ -407,7 +405,7 @@ export function ProductCardScreen() {
         {priceChartData.length === 0 ? (
           <p className="muted">Изменений цены за период нет.</p>
         ) : (
-          <div className="chart">
+          <div className="chart" ref={priceChartRef}>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={priceChartData} margin={{ top: 8, right: 8, left: -24, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
@@ -420,7 +418,7 @@ export function ProductCardScreen() {
                   tickMargin={8}
                   interval={priceDayInterval}
                 />
-                <YAxis tick={{ fill: '#9aa0c3', fontSize: 12 }} />
+                <YAxis tick={{ fill: '#9aa0c3', fontSize: priceTickFontSize }} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}
                   labelStyle={TOOLTIP_TEXT_STYLE}

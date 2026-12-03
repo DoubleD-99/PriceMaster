@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from backend.app.db.session import SessionLocal
 from backend.app.models import PriceRecommendation, Product, Store
+from backend.app.schemas.ai import AIAction
 from backend.app.services import external_factors, synthetic_data
 
 
@@ -52,16 +53,23 @@ async def test_agent_smoke_on_synthetic_data(auth_client, shop, mock_llm, monkey
         {"product_id": product.id, "store_id": store_id},
     )
     mock_llm.queue_final(
-        {
-            "action_type": "reorder",
-            "recommended_value": 12.0,
-            "reasoning": "Синтетические данные показывают низкий остаток, нужна закупка.",
-            "confidence": 0.88,
-            "expected_impact": 0.0,
-            "tool_calls_used": [],
-        }
+        {"actions": [{"action_type": "reorder", "recommended_value": 12.0}]}
     )
+
+    async def fake_finalize(actions, product_id, store_id, db, facts, used_tools=None):
+        return [
+            AIAction(
+                action_type="reorder",
+                recommended_value=12.0,
+                reasoning="Синтетические данные показывают низкий остаток, нужна закупка.",
+                expected_impact=0.0,
+            )
+        ]
+
     monkeypatch.setattr("backend.app.services.ai.agent.make_client", lambda: mock_llm)
+    monkeypatch.setattr(
+        "backend.app.services.ai.agent._finalize_actions", fake_finalize
+    )
 
     response = await auth_client.post(
         "/recommendations/generate",
@@ -78,7 +86,7 @@ async def test_agent_smoke_on_synthetic_data(auth_client, shop, mock_llm, monkey
     assert row["store_id"] == store_id
     assert row["action_type"] == "reorder"
     assert row["reasoning"]
-    assert 0.0 <= row["confidence"] <= 1.0
+    assert "confidence" not in row
 
     async with SessionLocal() as session:
         saved = list(
