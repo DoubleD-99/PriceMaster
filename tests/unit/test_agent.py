@@ -259,9 +259,9 @@ async def test_finalize_reorder_reasoning_explains_formula() -> None:
             "avg_daily_sales": 6.2,
             "avg_daily_window_days": 30,
             "shelf_life_days": 365,
-            "replenishment_days": 30,
+            "replenishment_days": 3,
             "lead_time_days": 3,
-            "horizon_demand": 186.0,
+            "horizon_demand": 18.6,
             "target_stock": 196,
             "pack_size": 12,
             "packs": 15,
@@ -278,10 +278,10 @@ async def test_finalize_reorder_reasoning_explains_formula() -> None:
         facts,
     )
     reasoning = result[0].reasoning
-    assert "Спрос 6.2 шт/день за 30 дн" in reasoning
-    assert "Горизонт закупки 30 дн (срок годности 365 дн)" in reasoning
+    assert "Спрос 6 шт/день за 30 дн" in reasoning
+    assert "Горизонт закупки 3 дн (срок годности 365 дн)" in reasoning
     assert "Поставка 3 дн" in reasoning
-    assert "За 30 дн уйдёт ~186.0 шт" in reasoning
+    assert "За 3 дн уйдёт ~19 шт" in reasoning
     assert "Нужно 196 шт" in reasoning
     assert "Докупаем 180 шт (15 упаковок по 12 шт)" in reasoning
     assert "144.4" not in reasoning

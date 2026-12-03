@@ -168,6 +168,9 @@ export async function listRecommendations(
   const { data } = await api.get<Recommendation[]>('/recommendations', {
     params: status === undefined ? undefined : { status },
   })
+  if (!Array.isArray(data)) {
+    throw new Error('Сервер вернул неожиданный ответ. Обновите страницу.')
+  }
   return data
 }
 

@@ -160,9 +160,9 @@ async def test_calculate_reorder_amount(shop) -> None:
     assert result["avg_daily_sales"] == 1.0
     assert result["avg_daily_window_days"] == 30
     assert result["shelf_life_days"] == 14
-    assert result["replenishment_days"] == 14
+    assert result["replenishment_days"] == 3
     assert result["lead_time_days"] == 3
-    assert result["horizon_demand"] == 14.0
+    assert result["horizon_demand"] == 3.0
     assert result["target_stock"] == 70
     assert result["pack_size"] == 1
     assert result["packs"] == 0

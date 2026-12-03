@@ -12,7 +12,7 @@ import { ProductSearchPicker } from '../components/ui/ProductSearchPicker'
 import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
 import { productName } from '../utils/catalog'
-import { axisLabelMaxChars, axisLabelWidth, chartTickFontSize, dayTickInterval, splitChartLabel, weekdayShort } from '../utils/chart'
+import { axisLabelMaxChars, axisLabelWidth, chartTickFontSize, splitChartLabel, weekdayShort } from '../utils/chart'
 import { addDaysISO, formatDate, formatMoney, formatQuantity, todayISO, toNumber } from '../utils/format'
 import { canManageScope } from '../utils/permissions'
 import { useElementWidth } from '../hooks/useElementWidth'
@@ -86,6 +86,8 @@ interface ChartTickProps {
   x?: number | string
   y?: number | string
   index?: number
+  className?: string
+  payload?: { index?: number; value?: string | number }
 }
 
 export function AnalyticsScreen() {
@@ -325,16 +327,16 @@ export function AnalyticsScreen() {
     )
   }
 
-  function renderProductTick({ x = 0, y = 0, index = 0 }: ChartTickProps) {
-    const row = byProduct[index]
+  function renderProductTick({ x = 0, y = 0, index = 0, payload }: ChartTickProps) {
+    const row = byProduct[payload?.index ?? index]
     if (row === undefined) return <g />
     return renderWrappedTick(row.name, Number(x), Number(y), productsChartWidth, () =>
       navigate(`/products/${row.id}`),
     )
   }
 
-  function renderCategoryTick({ x = 0, y = 0, index = 0 }: ChartTickProps) {
-    const row = byCategory[index]
+  function renderCategoryTick({ x = 0, y = 0, index = 0, payload }: ChartTickProps) {
+    const row = byCategory[payload?.index ?? index]
     if (row === undefined) return <g />
     return renderWrappedTick(row.category, Number(x), Number(y), categoriesChartWidth, () => {
       setCategory(row.category)
@@ -342,15 +344,15 @@ export function AnalyticsScreen() {
     })
   }
 
-  const dayInterval = dayTickInterval(byDay.length, dayChartWidth)
   const dayTickFontSize = chartTickFontSize(dayChartWidth)
-  function renderDayTick({ x = 0, y = 0, index = 0 }: ChartTickProps) {
-    const row = byDay[index]
+  function renderDayTick({ x = 0, y = 0, index = 0, payload, className }: ChartTickProps) {
+    const dataIndex = payload?.index ?? index
+    const row = byDay[dataIndex]
     if (row === undefined) return <g />
     const tx = Number(x)
     const ty = Number(y)
     return (
-      <g transform={`translate(${tx},${ty + 10})`}>
+      <g className={className} style={{ fontSize: dayTickFontSize }} transform={`translate(${tx},${ty + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
         <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={dayTickFontSize}>
           {row.date}
@@ -515,7 +517,7 @@ export function AnalyticsScreen() {
                     <BarChart
                       data={byProduct}
                       layout="vertical"
-                      margin={{ top: 8, right: 12, left: 8, bottom: 0 }}
+                      margin={{ top: 8, right: 32, left: 8, bottom: 0 }}
                       onClick={applyProductFilter}
                       style={{ cursor: 'pointer' }}
                     >
@@ -567,7 +569,7 @@ export function AnalyticsScreen() {
                     <BarChart
                       data={byCategory}
                       layout="vertical"
-                      margin={{ top: 8, right: 12, left: 8, bottom: 0 }}
+                      margin={{ top: 8, right: 32, left: 8, bottom: 0 }}
                       onClick={applyCategoryFilter}
                       style={{ cursor: 'pointer' }}
                     >
@@ -619,7 +621,7 @@ export function AnalyticsScreen() {
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={byDay}
-                    margin={{ top: 8, right: 8, left: -16, bottom: 8 }}
+                    margin={{ top: 8, right: 20, left: 20, bottom: 8 }}
                     onClick={applyDayFilter}
                     style={{ cursor: 'pointer' }}
                   >
@@ -631,7 +633,8 @@ export function AnalyticsScreen() {
                       axisLine={false}
                       height={48}
                       tickMargin={8}
-                      interval={dayInterval}
+                      interval="equidistantPreserveEnd"
+                      minTickGap={4}
                     />
                     <YAxis tick={{ fill: '#9aa0c3', fontSize: dayTickFontSize }} />
                     <Tooltip

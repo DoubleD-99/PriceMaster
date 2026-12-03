@@ -147,6 +147,9 @@ profit  = SUM(quantity_sold × (sale_price − base_cost))
 - Баннер при потере связи, health-пинг `/health` и блокировка мутаций
   реализованы в PWA; кэшируются только статические ассеты, данные API не
   кэшируются.
+- SPA-оболочка отдаётся с `Vary: Accept` и без кэша: у страницы и GET-эндпоинта
+  может совпадать путь (например `/recommendations`), и браузерный кэш не должен
+  подменять JSON закэшированным `index.html`.
 
 ## 5. База данных: детали реализации
 
@@ -235,8 +238,9 @@ expected_impact = profit_new − profit_current
 более высокую цену). LLM обязана использовать `best_price`; сервер перезаписывает
 присланную моделью цену, даже если модель предложила свою.
 
-Для `reorder` горизонт пополнения — `max(LEAD_TIME_DAYS, min(FORECAST_DAYS, shelf_life_days))`;
-объём — `ceil(avg_daily_sales × горизонт + min_stock − current_stock)` с округлением
+Для `reorder` горизонт пополнения — `LEAD_TIME_DAYS` (срок поставки, 3 дня):
+объём покрывает спрос за время до следующей поставки плюс страховой запас —
+`ceil(avg_daily_sales × LEAD_TIME_DAYS + min_stock − current_stock)` с округлением
 вверх до кратного `products.pack_size`. Эффект считается в
 `calculate_reorder_amount` как `(current_price − base_cost) × reorder_amount`,
 для `write_off` — в `calculate_write_off_impact` как

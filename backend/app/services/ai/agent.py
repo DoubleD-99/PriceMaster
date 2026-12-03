@@ -415,14 +415,16 @@ async def _finalize_actions(
                 parts.append(f"Минимум {reorder['min_stock']} шт")
             if reorder.get("avg_daily_sales") is not None:
                 suffix = f" за {window} дн" if window else ""
-                parts.append(f"Спрос {reorder['avg_daily_sales']} шт/день{suffix}")
+                demand = round(float(reorder["avg_daily_sales"]))
+                parts.append(f"Спрос {demand} шт/день{suffix}")
             if horizon:
                 suffix = f" (срок годности {shelf_life} дн)" if shelf_life else ""
                 parts.append(f"Горизонт закупки {horizon} дн{suffix}")
             if lead_days:
                 parts.append(f"Поставка {lead_days} дн")
             if horizon_demand is not None and horizon:
-                parts.append(f"За {horizon} дн уйдёт ~{horizon_demand} шт")
+                demand_total = round(float(horizon_demand))
+                parts.append(f"За {horizon} дн уйдёт ~{demand_total} шт")
             if target_stock is not None:
                 parts.append(f"Нужно {target_stock} шт")
             purchase = f"Докупаем {amount} шт"

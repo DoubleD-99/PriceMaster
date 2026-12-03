@@ -507,10 +507,7 @@ async def calculate_reorder_amount(
             StoreProductModel.is_active.is_(True),
         )
     )
-    horizon_days = max(
-        calculations.LEAD_TIME_DAYS,
-        min(calculations.FORECAST_DAYS, product.shelf_life_days),
-    )
+    horizon_days = calculations.LEAD_TIME_DAYS
     pack_size = max(product.pack_size or 1, 1)
     amount = calculations.reorder_amount(
         avg_daily,

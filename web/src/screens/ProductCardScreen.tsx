@@ -17,7 +17,7 @@ import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
-import { dayLabel, dayTickInterval, chartTickFontSize, weekdayShort } from '../utils/chart'
+import { dayLabel, chartTickFontSize, weekdayShort } from '../utils/chart'
 import {
   addDaysISO,
   formatDate,
@@ -217,7 +217,7 @@ export function ProductCardScreen() {
           const peak = bucket.reduce((best, row) => (row.revenue > best.revenue ? row : best), bucket[0])
           return peak
         })
-  const priceChartData = priceHistory
+  const rawPriceChartData = priceHistory
     .filter((row) => inPeriod(row.changed_at.slice(0, 10)))
     .reverse()
     .map((row) => {
@@ -229,14 +229,35 @@ export function ProductCardScreen() {
         price: toNumber(row.new_price),
       }
     })
+  const priceChartData =
+    rawPriceChartData.length <= 30
+      ? rawPriceChartData
+      : Array.from({ length: 30 }, (_, bucketIndex) => {
+          const start = Math.floor((bucketIndex * rawPriceChartData.length) / 30)
+          const end = Math.floor(((bucketIndex + 1) * rawPriceChartData.length) / 30)
+          const bucket = rawPriceChartData.slice(start, Math.max(end, start + 1))
+          return bucket[bucket.length - 1]
+        })
 
-  const salesDayInterval = dayTickInterval(chartData.length, salesChartWidth)
   const salesTickFontSize = chartTickFontSize(salesChartWidth)
-  function renderDayTick({ x = 0, y = 0, index = 0 }: { x?: number | string; y?: number | string; index?: number }) {
-    const row = chartData[index]
+  function renderDayTick({
+    x = 0,
+    y = 0,
+    index = 0,
+    payload,
+    className,
+  }: {
+    x?: number | string
+    y?: number | string
+    index?: number
+    className?: string
+    payload?: { index?: number; value?: string | number }
+  }) {
+    const dataIndex = payload?.index ?? index
+    const row = chartData[dataIndex]
     if (row === undefined) return <g />
     return (
-      <g transform={`translate(${Number(x)},${Number(y) + 10})`}>
+      <g className={className} style={{ fontSize: salesTickFontSize }} transform={`translate(${Number(x)},${Number(y) + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
         <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={salesTickFontSize}>
           {row.date}
@@ -248,13 +269,25 @@ export function ProductCardScreen() {
     )
   }
 
-  const priceDayInterval = dayTickInterval(priceChartData.length, priceChartWidth)
   const priceTickFontSize = chartTickFontSize(priceChartWidth)
-  function renderPriceDayTick({ x = 0, y = 0, index = 0 }: { x?: number | string; y?: number | string; index?: number }) {
-    const row = priceChartData[index]
+  function renderPriceDayTick({
+    x = 0,
+    y = 0,
+    index = 0,
+    payload,
+    className,
+  }: {
+    x?: number | string
+    y?: number | string
+    index?: number
+    className?: string
+    payload?: { index?: number; value?: string | number }
+  }) {
+    const dataIndex = payload?.index ?? index
+    const row = priceChartData[dataIndex]
     if (row === undefined) return <g />
     return (
-      <g transform={`translate(${Number(x)},${Number(y) + 10})`}>
+      <g className={className} style={{ fontSize: priceTickFontSize }} transform={`translate(${Number(x)},${Number(y) + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
         <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={priceTickFontSize}>
           {row.date}
@@ -371,7 +404,7 @@ export function ProductCardScreen() {
         ) : (
           <div className="chart" ref={salesChartRef}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -24, bottom: 8 }}>
+              <AreaChart data={chartData} margin={{ top: 8, right: 20, left: 20, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
                 <XAxis
                   dataKey="date"
@@ -380,7 +413,8 @@ export function ProductCardScreen() {
                   axisLine={false}
                   height={48}
                   tickMargin={8}
-                  interval={salesDayInterval}
+                  interval="equidistantPreserveEnd"
+                  minTickGap={4}
                 />
                 <YAxis tick={{ fill: '#9aa0c3', fontSize: salesTickFontSize }} />
                 <Tooltip
@@ -407,7 +441,7 @@ export function ProductCardScreen() {
         ) : (
           <div className="chart" ref={priceChartRef}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={priceChartData} margin={{ top: 8, right: 8, left: -24, bottom: 8 }}>
+              <AreaChart data={priceChartData} margin={{ top: 8, right: 20, left: 20, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
                 <XAxis
                   dataKey="date"
@@ -416,7 +450,8 @@ export function ProductCardScreen() {
                   axisLine={false}
                   height={48}
                   tickMargin={8}
-                  interval={priceDayInterval}
+                  interval="equidistantPreserveEnd"
+                  minTickGap={4}
                 />
                 <YAxis tick={{ fill: '#9aa0c3', fontSize: priceTickFontSize }} />
                 <Tooltip

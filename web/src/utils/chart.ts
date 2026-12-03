@@ -12,20 +12,6 @@ export function dayLabel(value: string): string {
   return `${value.slice(8, 10)}.${value.slice(5, 7)}`
 }
 
-export function dayTickInterval(length: number, width?: number): number {
-  let interval = 0
-  if (length > 120) interval = Math.ceil(length / 24) - 1
-  else if (length > 60) interval = 2
-  else if (length > 30) interval = 1
-
-  if (width === undefined || width <= 0) return interval
-
-  const minTickSpacing = 58
-  const maxTicks = Math.max(2, Math.floor(width / minTickSpacing))
-  const widthInterval = Math.max(0, Math.ceil(length / maxTicks) - 1)
-  return Math.max(interval, widthInterval)
-}
-
 export function chartTickFontSize(width?: number): number {
   if (width === undefined) return 12
   if (width < 360) return 9
