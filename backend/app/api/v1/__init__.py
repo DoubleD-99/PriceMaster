@@ -4,6 +4,7 @@
 с Приложением A один в один:
 
 - auth.py            POST  /auth/login;
+- users.py           GET/POST /users, PATCH/DELETE /users/{id};
 - stores.py          GET   /stores;
 - products.py        GET   /products;
 - inventory.py       GET   /inventory, GET /inventory/alerts;

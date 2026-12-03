@@ -9,7 +9,9 @@
   партий, не успевших продаться до истечения срока; без данных об остатках
   используется упрощённая формула (new_price - base_cost) * forecast_sales -
   (current_price - base_cost) * forecast_sales;
-- reorder = ceil(средний дневной спрос x срок поставки + min_stock - остаток).
+- reorder = ceil(средний дневной спрос x горизонт + min_stock - остаток),
+  затем вверх до кратного pack_size;
+- suggest_price = цена с максимальным margin_impact среди кандидатов.
 
 Функции чистые: принимают все данные аргументами, БД не трогают (чтение —
 в tools.py). Вся арифметика — Decimal, деньги округляются до 0.1 ROUND_HALF_UP.
@@ -24,6 +26,23 @@ FORECAST_DAYS = 30
 # Срок поставки заказа, дней (в products поля нет — фиксированная константа).
 LEAD_TIME_DAYS = 3
 PRICE_QUANT = Decimal("0.1")
+PRICE_FACTORS = tuple(
+    Decimal(value)
+    for value in (
+        "1.20",
+        "1.15",
+        "1.10",
+        "1.05",
+        "1.00",
+        "0.95",
+        "0.90",
+        "0.85",
+        "0.80",
+        "0.75",
+        "0.70",
+        "0.60",
+    )
+)
 
 
 def round_money(value: Decimal | float | str) -> Decimal:
@@ -109,15 +128,60 @@ def reorder_amount(
     current_stock: Decimal | float,
     min_stock: Decimal | float = 0,
     lead_time_days: int = LEAD_TIME_DAYS,
+    pack_size: int = 1,
+    horizon_days: int | None = None,
 ) -> int:
     """Объём закупки для пополнения склада (SDD §3.2.3).
 
-    ceil(средний дневной спрос x срок поставки + min_stock - остаток);
-    если остатка хватает — 0. Кратность упаковки в схеме БД нет,
-    нормируется до целых штук (вверх).
+    ceil(средний дневной спрос x горизонт + min_stock - остаток), затем вверх
+    до кратного pack_size. Горизонт по умолчанию — срок поставки; инструмент
+    тоже берёт срок поставки, чтобы пополнять склад на время до следующей
+    поставки с поправкой на спрос.
     """
-    target = _d(avg_daily_sales) * lead_time_days + _d(min_stock)
+    days = lead_time_days if horizon_days is None else horizon_days
+    target = _d(avg_daily_sales) * days + _d(min_stock)
     gap = target - _d(current_stock)
     if gap <= 0:
         return 0
-    return int(gap.to_integral_value(rounding=ROUND_CEILING))
+    units = int(gap.to_integral_value(rounding=ROUND_CEILING))
+    pack = max(int(pack_size), 1)
+    if pack == 1:
+        return units
+    packs = (Decimal(units) / Decimal(pack)).to_integral_value(rounding=ROUND_CEILING)
+    return int(packs * pack)
+
+
+def suggest_price(
+    base_cost: Decimal | float,
+    current_price: Decimal | float,
+    avg_daily_sales: Decimal | float,
+    demand_multiplier: Decimal | float = 1,
+    days: int = FORECAST_DAYS,
+    total_stock: Decimal | float | None = None,
+    at_risk_quantity: Decimal | float | None = None,
+) -> tuple[Decimal, Decimal, list[dict[str, Decimal]]]:
+    """Цена с максимальной маржой за горизонт прогноза (SDD §3.2.4)."""
+    cost = _d(base_cost)
+    current = _d(current_price)
+    candidates = {round_money(current * factor) for factor in PRICE_FACTORS}
+    candidates.add(round_money(cost))
+    candidates.add(round_money(cost * Decimal("0.8")))
+    scored = [
+        {
+            "price": price,
+            "expected_impact": margin_impact(
+                current_price=current,
+                new_price=price,
+                base_cost=cost,
+                avg_daily_sales=avg_daily_sales,
+                demand_multiplier=demand_multiplier,
+                days=days,
+                total_stock=total_stock,
+                at_risk_quantity=at_risk_quantity,
+            ),
+        }
+        for price in sorted(candidates)
+        if price > 0
+    ]
+    best = max(scored, key=lambda item: (item["expected_impact"], item["price"]))
+    return best["price"], best["expected_impact"], scored

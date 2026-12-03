@@ -6,14 +6,25 @@ from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.errors import ApiError
+from backend.app.core.roles import Permission, has_permission
 from backend.app.core.security import TokenPayload
 from backend.app.db.session import get_db
+from backend.app.models import User
+
+DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-async def get_current_user(request: Request) -> TokenPayload:
+async def get_current_user(request: Request, db: DbDep) -> TokenPayload:
     payload: TokenPayload | None = getattr(request.state, "user", None)
     if payload is None:
         raise ApiError("UNAUTHORIZED", "Требуется аутентификация", status_code=401)
+    user = await db.get(User, payload.user_id)
+    if (
+        user is None
+        or not user.is_active
+        or user.token_version != payload.token_version
+    ):
+        raise ApiError("UNAUTHORIZED", "Сессия недействительна", status_code=401)
     return payload
 
 
@@ -44,6 +55,31 @@ async def get_store_id(
     return store_id
 
 
-DbDep = Annotated[AsyncSession, Depends(get_db)]
 UserDep = Annotated[TokenPayload, Depends(get_current_user)]
 StoreDep = Annotated[int, Depends(get_store_id)]
+
+
+def require_permission(permission: Permission):
+    async def dependency(user: UserDep) -> TokenPayload:
+        if not has_permission(user.role, permission):
+            raise ApiError(
+                "ROLE_FORBIDDEN",
+                "Недостаточно прав для выполнения операции",
+                status_code=403,
+                details={"permission": permission.value},
+            )
+        return user
+
+    return dependency
+
+
+AnalyzerDep = Annotated[TokenPayload, Depends(require_permission(Permission.ANALYZE))]
+DeciderDep = Annotated[
+    TokenPayload, Depends(require_permission(Permission.DECIDE_RECOMMENDATION))
+]
+ScopeManagerDep = Annotated[
+    TokenPayload, Depends(require_permission(Permission.MANAGE_SCOPE))
+]
+NetworkAdminDep = Annotated[
+    TokenPayload, Depends(require_permission(Permission.MANAGE_USERS))
+]

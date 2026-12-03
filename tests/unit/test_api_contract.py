@@ -1,19 +1,41 @@
-"""Контракт HTTP API для параллельной разработки (SDD §6.4–6.5)."""
+"""Контракт HTTP API для параллельной разработки (SDD §6.4–6.7)."""
 
 from decimal import Decimal
+from typing import get_args
 
 from backend.app.main import app
 from backend.app.schemas import (
     ErrorResponse,
     InventoryAlertsOut,
+    LoginRequest,
+    PasswordChangeRequest,
     ProductOut,
     RecommendationGenerateRequest,
     RecommendationOut,
+    SalesAnalyticsOut,
+    UserInfo,
 )
+
+
+def test_auth_contract_fields() -> None:
+    assert set(LoginRequest.model_fields) == {"username", "password"}
+    assert set(PasswordChangeRequest.model_fields) == {
+        "current_password",
+        "new_password",
+    }
+    assert set(UserInfo.model_fields) == {
+        "user_id",
+        "username",
+        "role",
+        "store_id",
+        "store_ids",
+    }
 
 
 def test_iteration2_paths_are_exposed() -> None:
     paths = app.openapi()["paths"]
+    assert "/users" in paths
+    assert "/users/{user_id}" in paths
     assert "/inventory/alerts" in paths
     assert "/recommendations/generate" in paths
     assert "/recommendations" in paths
@@ -31,6 +53,7 @@ def test_money_fields_serialize_with_one_digit() -> None:
         base_cost=Decimal("12.34"),
         shelf_life_days=7,
         min_stock=1,
+        pack_size=6,
     )
     assert product.model_dump()["base_cost"] == Decimal("12.3")
 
@@ -45,10 +68,10 @@ def test_recommendation_contract_fields() -> None:
         "current_price",
         "current_stock",
         "reasoning",
-        "confidence",
         "status",
         "expected_impact",
         "created_at",
+        "tool_calls_used",
     }
     assert RecommendationGenerateRequest().limit == 10
     assert RecommendationGenerateRequest().product_id is None
@@ -57,6 +80,23 @@ def test_recommendation_contract_fields() -> None:
 def test_alert_and_error_contract_fields() -> None:
     assert set(InventoryAlertsOut.model_fields) == {"expiring_soon", "low_stock"}
     assert set(ErrorResponse.model_fields) == {"error_code", "message", "details"}
+
+
+def test_sales_analytics_contract_fields() -> None:
+    assert set(SalesAnalyticsOut.model_fields) == {
+        "summary",
+        "by_day",
+        "by_product",
+        "by_category",
+    }
+    assert (
+        "total_profit"
+        in SalesAnalyticsOut.model_fields["summary"].annotation.model_fields
+    )
+    day_model = get_args(SalesAnalyticsOut.model_fields["by_day"].annotation)[0]
+    product_model = get_args(SalesAnalyticsOut.model_fields["by_product"].annotation)[0]
+    assert "profit" in day_model.model_fields
+    assert "category" in product_model.model_fields
 
 
 def test_openapi_matches_runtime_header_and_error_contract() -> None:

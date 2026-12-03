@@ -1,7 +1,9 @@
 """Integration-тесты REST API (SDD, Приложение A, раздел 5).
 
 Проверяют на тестовой БД (conftest.py, db_schema + clean_tables):
-- POST /auth/login               - выдача JWT по access_key; 401 без него;
+- POST /auth/login               - выдача JWT и refresh-cookie по логину/паролю;
+- POST /auth/refresh             - тихое обновление access-токена;
+- POST /auth/logout              - очистка refresh-cookie;
 - GET  /stores, /products        - справочники под JWT;
 - GET  /inventory                - 400 без X-Store-ID, 403 при чужом;
 - POST /wms/receiving            - приёмка: партия + остатки, валидация;
@@ -14,7 +16,11 @@
 
 from datetime import UTC, datetime, timedelta
 
+from backend.app.api.v1.auth import REFRESH_COOKIE_NAME
 from backend.app.core.config import settings
+from backend.app.core.roles import Role
+from backend.app.core.security import create_access_token
+from tests.credentials import NETWORK_ADMIN_PASSWORD, NETWORK_ADMIN_USERNAME
 
 
 def _day(offset: int) -> str:
@@ -27,30 +33,41 @@ def _day(offset: int) -> str:
 # =========================
 
 
-async def test_login_wrong_key_401(api_client) -> None:
-    response = await api_client.post("/auth/login", json={"access_key": "nope"})
+async def test_login_wrong_password_401(api_client) -> None:
+    response = await api_client.post(
+        "/auth/login",
+        json={"username": NETWORK_ADMIN_USERNAME, "password": "nope"},
+    )
     assert response.status_code == 401
+    assert response.json()["error_code"] == "INVALID_CREDENTIALS"
 
 
-async def test_login_non_ascii_wrong_key_401(api_client) -> None:
-    response = await api_client.post("/auth/login", json={"access_key": "пароль"})
+async def test_login_unknown_user_401(api_client) -> None:
+    response = await api_client.post(
+        "/auth/login", json={"username": "нет-такого", "password": "пароль"}
+    )
     assert response.status_code == 401
-    assert response.json()["error_code"] == "INVALID_ACCESS_KEY"
+    assert response.json()["error_code"] == "INVALID_CREDENTIALS"
 
 
 async def test_login_rate_limited_after_failures(api_client) -> None:
+    body = {"username": NETWORK_ADMIN_USERNAME, "password": "nope"}
     for _ in range(settings.LOGIN_MAX_ATTEMPTS - 1):
-        response = await api_client.post("/auth/login", json={"access_key": "nope"})
+        response = await api_client.post("/auth/login", json=body)
         assert response.status_code == 401
 
-    blocked = await api_client.post("/auth/login", json={"access_key": "nope"})
+    blocked = await api_client.post("/auth/login", json=body)
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) > 0
 
-    correct_key = await api_client.post(
-        "/auth/login", json={"access_key": settings.ACCESS_KEY}
+    correct_password = await api_client.post(
+        "/auth/login",
+        json={
+            "username": NETWORK_ADMIN_USERNAME,
+            "password": NETWORK_ADMIN_PASSWORD,
+        },
     )
-    assert correct_key.status_code == 429
+    assert correct_password.status_code == 429
 
 
 async def test_private_route_without_token_401(api_client) -> None:
@@ -60,7 +77,11 @@ async def test_private_route_without_token_401(api_client) -> None:
 
 async def test_login_returns_jwt_with_store_ids(api_client, shop) -> None:
     response = await api_client.post(
-        "/auth/login", json={"access_key": settings.ACCESS_KEY}
+        "/auth/login",
+        json={
+            "username": NETWORK_ADMIN_USERNAME,
+            "password": NETWORK_ADMIN_PASSWORD,
+        },
     )
     assert response.status_code == 200
     body = response.json()
@@ -73,6 +94,78 @@ async def test_garbage_token_401(api_client) -> None:
     assert response.status_code == 401
 
 
+async def test_login_sets_httponly_refresh_cookie(api_client, shop) -> None:
+    response = await api_client.post(
+        "/auth/login",
+        json={
+            "username": NETWORK_ADMIN_USERNAME,
+            "password": NETWORK_ADMIN_PASSWORD,
+        },
+    )
+    assert response.status_code == 200
+    cookie = response.headers["set-cookie"]
+    assert REFRESH_COOKIE_NAME in cookie
+    assert "HttpOnly" in cookie
+    assert "Path=/auth" in cookie
+    assert "SameSite=lax" in cookie
+
+
+async def test_refresh_without_cookie_401(api_client) -> None:
+    response = await api_client.post("/auth/refresh")
+    assert response.status_code == 401
+    assert response.json()["error_code"] == "UNAUTHORIZED"
+
+
+async def test_refresh_rotates_access_token(api_client, shop) -> None:
+    login = await api_client.post(
+        "/auth/login",
+        json={
+            "username": NETWORK_ADMIN_USERNAME,
+            "password": NETWORK_ADMIN_PASSWORD,
+        },
+    )
+    old_token = login.json()["token"]
+
+    response = await api_client.post("/auth/refresh")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["token"]
+    assert body["token"] != old_token
+    assert body["user_info"]["store_ids"] == shop["store_ids"]
+    assert REFRESH_COOKIE_NAME in response.headers["set-cookie"]
+
+
+async def test_refresh_rejects_access_token_as_refresh(api_client, shop) -> None:
+    login = await api_client.post(
+        "/auth/login",
+        json={
+            "username": NETWORK_ADMIN_USERNAME,
+            "password": NETWORK_ADMIN_PASSWORD,
+        },
+    )
+    api_client.cookies.set(REFRESH_COOKIE_NAME, login.json()["token"])
+
+    response = await api_client.post("/auth/refresh")
+
+    assert response.status_code == 401
+
+
+async def test_logout_clears_refresh_cookie(api_client, shop) -> None:
+    await api_client.post(
+        "/auth/login",
+        json={
+            "username": NETWORK_ADMIN_USERNAME,
+            "password": NETWORK_ADMIN_PASSWORD,
+        },
+    )
+
+    response = await api_client.post("/auth/logout")
+
+    assert response.status_code == 200
+    assert "Max-Age=0" in response.headers["set-cookie"]
+
+
 # =========================
 # TENANT-ISOLATION (SDD 3.4)
 # =========================
@@ -83,13 +176,11 @@ async def test_foreign_store_header_403(auth_client) -> None:
     assert response.status_code == 403
 
 
-async def test_login_before_any_store_rejects_any_header(api_client) -> None:
-    """Токен выдан без магазинов -> любой X-Store-ID чужой -> 403."""
-    login = await api_client.post(
-        "/auth/login", json={"access_key": settings.ACCESS_KEY}
-    )
+async def test_token_without_stores_rejects_any_header(api_client) -> None:
+    """Токен без магазинов -> любой X-Store-ID чужой -> 403."""
+    token = create_access_token(999, "no-store", Role.NETWORK_ADMIN, None, [])
     headers = {
-        "Authorization": f"Bearer {login.json()['token']}",
+        "Authorization": f"Bearer {token}",
         "X-Store-ID": "1",
     }
     response = await api_client.get("/inventory", headers=headers)

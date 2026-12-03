@@ -2,6 +2,8 @@
 
 Валидируемые модели для эндпоинтов SDD §6:
 - LoginRequest / TokenResponse  — POST /auth/login;
+- PasswordChangeRequest         — POST /auth/password;
+- UserOut / UserCreate / UserUpdate — /users (управление пользователями);
 - StoreOut                      — GET  /stores;
 - ProductOut                    — GET  /products;
 - InventoryOut                  — GET  /inventory;
@@ -9,6 +11,7 @@
 - WriteOffCreate / WriteOffResult   — POST /wms/write-off;
 - InventoryAlertsOut            — GET  /inventory/alerts;
 - RecommendationGenerateRequest / RecommendationOut — /recommendations;
+- SalesAnalyticsOut             — GET  /analytics/sales;
 - ErrorResponse                 — единый формат ошибок.
 
 Схемы переиспользуются роутерами (api/v1) и агентом (services/ai)
@@ -20,6 +23,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+
+from backend.app.core.roles import Role
 
 MONEY_QUANT = Decimal("0.1")
 
@@ -36,18 +41,54 @@ Money = Annotated[Decimal, PlainSerializer(_round_money, return_type=Decimal)]
 
 
 class LoginRequest(BaseModel):
-    access_key: str
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
 
 
 class UserInfo(BaseModel):
     user_id: int
     username: str
+    role: Role
+    store_id: int | None
     store_ids: list[int]
 
 
 class TokenResponse(BaseModel):
     token: str
     user_info: UserInfo
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=8)
+
+
+# =========================
+# USERS
+# =========================
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    role: Role
+    store_id: int | None
+    is_active: bool
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=8, max_length=200)
+    role: Role
+    store_id: int | None = None
+
+
+class UserUpdate(BaseModel):
+    role: Role | None = None
+    store_id: int | None = None
+    is_active: bool | None = None
 
 
 # =========================
@@ -81,6 +122,7 @@ class ProductCreate(BaseModel):
     base_cost: Money
     shelf_life_days: int
     min_stock: int = 0
+    pack_size: int = 1
 
 
 class ProductOut(BaseModel):
@@ -90,6 +132,7 @@ class ProductOut(BaseModel):
     base_cost: Money
     shelf_life_days: int
     min_stock: int
+    pack_size: int
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -274,10 +317,10 @@ class RecommendationOut(BaseModel):
     current_price: Money | None = None
     current_stock: int | None = None
     reasoning: str
-    confidence: float
     status: RecommendationStatus
     expected_impact: Money
     created_at: datetime
+    tool_calls_used: list[str] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -312,6 +355,7 @@ class InventoryAlertsOut(BaseModel):
 
 class SalesSummaryOut(BaseModel):
     total_revenue: Money
+    total_profit: Money
     total_quantity: int
     sales_count: int
     average_check: Money
@@ -320,6 +364,7 @@ class SalesSummaryOut(BaseModel):
 class SalesByDayOut(BaseModel):
     date: date
     revenue: Money
+    profit: Money
     quantity: int
     sales_count: int
     average_check: Money
@@ -327,7 +372,18 @@ class SalesByDayOut(BaseModel):
 
 class SalesByProductOut(BaseModel):
     product_id: int
+    category: str
     revenue: Money
+    profit: Money
+    quantity: int
+    sales_count: int
+    average_check: Money
+
+
+class SalesByCategoryOut(BaseModel):
+    category: str
+    revenue: Money
+    profit: Money
     quantity: int
     sales_count: int
     average_check: Money
@@ -337,6 +393,7 @@ class SalesAnalyticsOut(BaseModel):
     summary: SalesSummaryOut
     by_day: list[SalesByDayOut]
     by_product: list[SalesByProductOut]
+    by_category: list[SalesByCategoryOut]
 
 
 # =========================

@@ -1,3 +1,5 @@
+import type { IncomingMessage } from 'node:http'
+
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -15,6 +17,7 @@ const API_PREFIXES = [
   'barcodes',
   'recommendations',
   'analytics',
+  'users',
 ]
 
 export default defineConfig({
@@ -63,9 +66,19 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
         navigateFallbackDenylist: [new RegExp(`^/(${API_PREFIXES.join('|')})/`)],
+        clientsClaim: true,
+        skipWaiting: true,
+        cleanupOutdatedCaches: true,
       },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      checks: {
+        bundlerTimings: false,
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: Object.fromEntries(
@@ -74,6 +87,10 @@ export default defineConfig({
         {
           target: process.env.VITE_API_TARGET ?? 'http://localhost:8000',
           changeOrigin: true,
+          bypass(req: IncomingMessage) {
+            const accept = req.headers.accept
+            return typeof accept === 'string' && accept.includes('text/html') ? false : undefined
+          },
         },
       ]),
     ),

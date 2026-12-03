@@ -7,7 +7,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from backend.app.api.errors import STATUS_ERROR_CODES, ApiError, error_response
-from backend.app.api.middleware import RequestIdMiddleware, TenantMiddleware
+from backend.app.api.middleware import (
+    RateLimitMiddleware,
+    RequestIdMiddleware,
+    TenantMiddleware,
+)
 from backend.app.api.openapi import configure_openapi
 from backend.app.api.v1 import (
     analytics,
@@ -17,13 +21,19 @@ from backend.app.api.v1 import (
     products,
     recommendations,
     stores,
+    users,
     wms,
 )
+from backend.app.core.config import settings
+from backend.app.core.logging import configure_logging
+
+configure_logging()
 
 logger = logging.getLogger(__name__)
 
 TAGS_METADATA = [
     {"name": "Аутентификация", "description": "Вход и выдача JWT."},
+    {"name": "Пользователи", "description": "Управление учётными записями сети."},
     {"name": "Магазины", "description": "Доступные магазины пользователя."},
     {"name": "Товары", "description": "Каталог товаров."},
     {"name": "Штрихкоды", "description": "Поиск товара по штрихкоду."},
@@ -34,6 +44,7 @@ TAGS_METADATA = [
     {"name": "Сервис", "description": "Проверки доступности."},
 ]
 
+_docs_disabled = settings.APP_ENV.lower() in {"prod", "production"}
 app = FastAPI(
     title="PriceMaster API",
     description=(
@@ -43,10 +54,14 @@ app = FastAPI(
     ),
     version="0.3.0",
     openapi_tags=TAGS_METADATA,
+    docs_url=None if _docs_disabled else "/docs",
+    redoc_url=None if _docs_disabled else "/redoc",
+    openapi_url=None if _docs_disabled else "/openapi.json",
 )
 
 # add_middleware: последний добавленный — внешний; RequestId должен оборачивать всё.
 app.add_middleware(TenantMiddleware)
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestIdMiddleware)
 
 
@@ -112,6 +127,7 @@ async def handle_unexpected_error(request: Request, exc: Exception) -> JSONRespo
 
 for router in (
     auth.router,
+    users.router,
     stores.router,
     products.router,
     inventory.router,

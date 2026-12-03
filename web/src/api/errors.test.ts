@@ -3,20 +3,20 @@ import { describe, expect, it } from 'vitest'
 import { getLoginErrorMessage } from './errors'
 
 describe('getLoginErrorMessage', () => {
-  it('explains an invalid access key', () => {
+  it('explains invalid credentials', () => {
     const error = {
       isAxiosError: true,
       response: {
         status: 401,
         data: {
-          error_code: 'INVALID_ACCESS_KEY',
-          message: 'Неверный access_key',
+          error_code: 'INVALID_CREDENTIALS',
+          message: 'Неверный логин или пароль',
           details: {},
         },
       },
     }
 
-    expect(getLoginErrorMessage(error)).toBe('Неверный ключ доступа.')
+    expect(getLoginErrorMessage(error)).toBe('Неверный логин или пароль.')
   })
 
   it('does not show a raw internal server error', () => {

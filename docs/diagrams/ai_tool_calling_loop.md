@@ -13,7 +13,7 @@ sequenceDiagram
     Client->>API: POST generate(product_id, store_id)
     API->>Agent: run_analysis(context)
     
-    loop Max 5 iterations
+    loop Max 8 iterations
         Agent->>LLM: Messages + Available Tools Schema
         alt LLM returns Tool Call
             LLM-->>Agent: tool_call(name="get_stock_level", args={...})

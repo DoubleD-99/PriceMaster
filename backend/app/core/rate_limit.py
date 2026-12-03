@@ -1,10 +1,12 @@
-"""Ограничение попыток входа (защита от brute-force и простых ботов).
+"""Ограничение частоты запросов и попыток входа (SDD §3.4).
 
 Состояние хранится в памяти процесса: для одного API-инстанса этого достаточно,
 при нескольких workers нужен общий backend (Redis) — см. docs/requirements.md §5.
 """
 
+import ipaddress
 import math
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -76,11 +78,51 @@ class LoginRateLimiter:
             self._states.pop(key, None)
 
 
+@dataclass
+class _WindowState:
+    events: deque[float] = field(default_factory=deque)
+
+
+class RequestRateLimiter:
+    """Простое скользящее окно для грубой защиты от DDoS и дорогих вызовов."""
+
+    def __init__(
+        self,
+        *,
+        max_events: int,
+        window_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.max_events = max_events
+        self.window_seconds = window_seconds
+        self._clock = clock
+        self._states: dict[str, _WindowState] = {}
+        self._lock = threading.Lock()
+
+    def check(self, key: str, max_events: int | None = None) -> int | None:
+        """Секунды до разблокировки или None, если запрос разрешён."""
+        limit = self.max_events if max_events is None else max_events
+        now = self._clock()
+        with self._lock:
+            state = self._states.setdefault(key, _WindowState())
+            while state.events and now - state.events[0] > self.window_seconds:
+                state.events.popleft()
+            if len(state.events) >= limit:
+                return max(1, math.ceil(self.window_seconds - (now - state.events[0])))
+            state.events.append(now)
+            return None
+
+    def reset(self) -> None:
+        with self._lock:
+            self._states.clear()
+
+
 login_limiter = LoginRateLimiter(
     max_attempts=settings.LOGIN_MAX_ATTEMPTS,
     window_seconds=settings.LOGIN_WINDOW_SECONDS,
     lockout_seconds=settings.LOGIN_LOCKOUT_SECONDS,
 )
+request_limiter = RequestRateLimiter(max_events=60, window_seconds=60.0)
 
 
 def client_ip(request: Request) -> str:
@@ -88,5 +130,9 @@ def client_ip(request: Request) -> str:
     if settings.TRUST_PROXY_HEADERS:
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            candidate = forwarded.split(",")[0].strip()
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                pass
     return request.client.host if request.client else "unknown"

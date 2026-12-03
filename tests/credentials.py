@@ -1,0 +1,6 @@
+STOREKEEPER_USERNAME = "storekeeper"
+STOREKEEPER_PASSWORD = "test-storekeeper-password"
+STORE_ADMIN_USERNAME = "store_admin"
+STORE_ADMIN_PASSWORD = "test-store-admin-password"
+NETWORK_ADMIN_USERNAME = "network_admin"
+NETWORK_ADMIN_PASSWORD = "test-network-admin-password"

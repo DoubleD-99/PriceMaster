@@ -6,7 +6,12 @@ from fastapi import FastAPI
 
 ERROR_REF = "#/components/schemas/ErrorResponse"
 STORE_SCOPED_PREFIXES = ("/inventory", "/wms", "/recommendations", "/analytics")
-PROTECTED_PREFIXES = ("/stores", "/products", "/barcodes") + STORE_SCOPED_PREFIXES
+PROTECTED_PREFIXES = (
+    "/users",
+    "/stores",
+    "/products",
+    "/barcodes",
+) + STORE_SCOPED_PREFIXES
 
 
 def _error_response(description: str) -> dict[str, Any]:

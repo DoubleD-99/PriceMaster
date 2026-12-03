@@ -16,10 +16,12 @@
 | BUG-03 | Нет эндпоинта алертов | P1 | исправлен |
 | BUG-04 | Алёрты теряют товары и имеют неверный тип | P2 | исправлен |
 | BUG-05 | Экран выбора магазина недоступен | P2 | исправлен |
-| BUG-06 | Истёкший JWT и отсутствие refresh | P1 | открыт |
+| BUG-06 | Истёкший JWT и отсутствие refresh | P1 | исправлен |
 | BUG-07 | PWA выглядит рабочей без сети | P2 | исправлен |
-| BUG-08 | У `web` нет healthcheck | P2 | открыт |
-| BUG-09 | Небезопасные дефолты секретов | P1 | открыт |
+| BUG-08 | У `web` нет healthcheck | P2 | исправлен |
+| BUG-09 | Небезопасные дефолты секретов | P1 | исправлен |
+| BUG-10 | Нет общего лимита запросов и защиты cookie-эндпоинтов | P1 | исправлен |
+| BUG-11 | Ключи провайдеров и `X-Request-ID` попадают в логи/ответы | P2 | исправлен |
 
 ---
 
@@ -39,7 +41,8 @@
 **Что сделано.** Типы приведены к схемам `backend/app/schemas/`: `StoreOut`,
 `ProductOut`, `InventoryOut`, `RecommendationOut`, WMS и аналитика. Денежные
 поля (`Decimal`) описаны строками и форматируются на клиенте; объект ошибки —
-`{error_code, message, details}`.
+`{error_code, message, details}`. Поле `tool_calls_used` добавлено в
+`Recommendation` (`web/src/types/api.ts`).
 
 ---
 
@@ -105,11 +108,13 @@
 **Влияние.** Если `storeId` не выбран, приватные запросы уходят без
 `X-Store-ID` и получают 400. Пользователь не понимает, как вернуться к выбору.
 
-**Что сделано.** В настройках добавлена кнопка «Сменить магазин»; маршруты
-прикладных экранов защищены `RequireStore`, поэтому при `storeId = null`
-пользователя переводит на `/select-store` вместо запросов без `X-Store-ID`.
-После успешного логина сохранённый магазин сбрасывается, и выбор показывается
-всегда.
+**Что сделано.** Маршруты прикладных экранов защищены `RequireStore`, поэтому
+при `storeId = null` пользователя переводит на `/select-store` вместо запросов
+без `X-Store-ID`. После логина и тихого refresh сохранённый магазин
+перезаписывается значением из `UserInfo` (для администратора сети — `null`),
+поэтому старый выбор не просачивается после F5. Кнопки «Сменить магазин» в
+настройках нет по требованию ролевой модели: выбор доступен в топбаре только
+`network_admin`.
 
 ---
 
@@ -118,32 +123,32 @@
 **Где:** `web/src/stores/authStore.ts`, `web/src/api/client.ts`,
 `backend/app/api/v1/auth.py`, `backend/app/core/security.py`.
 
-**Симптом.** JWT (HS256, TTL 12 ч) хранится в `sessionStorage`. Refresh-токенов
-нет, response-интерсептора нет. После истечения токена приложение молча
-ломается: 401 не приводит к выходу на `/login`, `RequireAuth` проверяет только
-наличие токена.
+**Симптом.** После F5 на защищённом экране Requests уходили без `Authorization`
+или с истёкшим access-токеном: часть параллельных запросов получала
+`401 UNAUTHORIZED`, сессия очищалась, пользователь видел JSON ошибки вместо
+карточки товара.
 
-**Влияние.** Потеря сессии после закрытия вкладки и при истечении TTL;
-пользователь видит непонятные ошибки; известное расхождение с формулировками
-о хранении токена.
+**Причина.** Access-токен хранился только в `sessionStorage`, refresh-токена не
+было; при истечении TTL или после перезагрузки без тихого обновления интерсептор
+сразу выставлял `sessionExpired`.
 
-**Целевая схема.** Access-токен (TTL 15 мин) — только в памяти JS;
-refresh-токен (TTL 30 дней) — cookie `HttpOnly; SameSite=Lax; Path=/auth;
-Secure` в проде. Тихий refresh при старте и по 401 (одна попытка, затем повтор
-запроса). `POST /auth/logout` очищает cookie.
+**Решение.** Access-токен TTL 15 минут остаётся в `sessionStorage` (D-07);
+refresh-токен TTL 30 дней живёт в `HttpOnly; SameSite=Lax; Path=/auth`-cookie
+(`Secure` включается через `AUTH_COOKIE_SECURE`). `POST /auth/refresh` выдаёт
+новую пару токенов, `POST /auth/logout` очищает cookie. `App` ждёт тихий refresh
+до рендера защищённых маршрутов; response-интерсептор при `UNAUTHORIZED` делает
+одну попытку refresh и повторяет исходный запрос, а при неудаче переводит на
+`/login`.
 
-**Backend.** `ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS`, `COOKIE_*`
-в конфиге; отдельный refresh-JWT с claim `type=refresh`; `POST /auth/refresh`,
-`POST /auth/logout`; публичные пути в middleware.
+**Риски.** `Secure` требует HTTPS; access-токен по-прежнему очищается при
+закрытии вкладки, но refresh-cookie позволяет восстановить сессию в новой
+вкладке того же origin. Отзыв реализован через `users.token_version`: смена
+пароля и logout инкрементируют версию, прежние токены отклоняются.
 
-**Frontend.** Токен в памяти, `userInfo`; response-интерсептор 401 → refresh →
-повтор; boot-состояние с тихим refresh; «Выйти» вызывает `/auth/logout`.
-
-**Риски.** `Secure` требует HTTPS в проде; `withCredentials` и CORS; stateless
-refresh нельзя отозвать без таблицы сессий; после F5 нужен тихий refresh.
-
-**Тесты.** Refresh без cookie → 401; валидная cookie → новый access; refresh-JWT
-не принимается как `Bearer`; logout удаляет cookie; TTL.
+**Тесты.** `test_api.py`: refresh без cookie → 401, валидная cookie → новый
+access, access-токен не принимается как refresh, logout удаляет cookie;
+`client.test.ts`: refresh и retry, expiry после неудачного refresh, логин не
+сбрасывает сессию.
 
 ---
 
@@ -192,3 +197,48 @@ compose неполный.
 
 **Что сделать.** Сделать секреты обязательными (без дефолтов) и падать при
 старте, если они не заданы; в `.env.example` оставить только плейсхолдеры.
+
+**Статус.** Исправлено: `JWT_SECRET_KEY` обязателен и валидируется при старте;
+пароли пользователей задаются через `python -m backend.create_user` и не
+передаются в env; обход валидации через `PRICEMASTER_ALLOW_INSECURE_SECRETS`
+удалён; `SameSite=none` запрещён; `ACCESS_KEY` удалён вместе с входом по
+мастер-ключу (см. `docs/requirements.md` §5–6).
+
+---
+
+## BUG-10. Нет общего лимита запросов и защиты cookie-эндпоинтов
+
+**Где:** `backend/app/core/rate_limit.py`, `backend/app/api/middleware.py`,
+`backend/app/api/v1/auth.py`, `web/nginx.conf`, `docker-compose.yml`.
+
+**Симптом.** Лимитер был только на `/auth/login`; `/auth/refresh`,
+`/barcodes/{code}` и особенно `/recommendations/generate` могли вызываться
+без ограничения. За nginx IP клиента определялся как IP прокси, а
+cookie-эндпоинты не проверяли `Origin`.
+
+**Что сделано.** Добавлен `RateLimitMiddleware` с отдельными квотами для
+refresh/generate и общей для остальных маршрутов, 429 + `Retry-After`; nginx
+получил `limit_req`, таймаут для generate и security-заголовки.
+`TRUST_PROXY_HEADERS` включается в compose, API слушает только
+`127.0.0.1:8000`, порт БД не публикуется. `/auth/refresh` и `/auth/logout`
+проверяют `Origin` против `ALLOWED_ORIGINS`; `SameSite=none` запрещён.
+
+**Тесты.** `tests/integration/test_security_hardening.py`: квота generate →
+429, чужой `Origin` → 403, точное совпадение публичных путей, валидация
+`X-Request-ID`.
+
+---
+
+## BUG-11. Ключи провайдеров и `X-Request-ID` попадают в логи/ответы
+
+**Где:** `backend/app/core/logging.py`, `backend/app/api/middleware.py`.
+
+**Симптом.** Маскировка покрывала `sk-*`, но не ключи Groq `gsk_*` и
+OpenRouter `sk-or-v1-*`. Заголовок `X-Request-ID` принимался без проверки и
+отражался в ответе.
+
+**Что сделано.** Расширены паттерны `safe_error_message`; `X-Request-ID`
+проверяется regex `^[A-Za-z0-9._-]{1,128}$`, иначе генерируется UUID.
+
+**Тесты.** `test_safe_error_message_masks_provider_keys`,
+`test_request_id_is_validated`.

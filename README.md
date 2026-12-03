@@ -29,36 +29,37 @@ mobile-first PWA: сканирование штрихкодов, приёмка 
 ```bash
 cp .env.example .env   # заполнить секреты
 make dc-up             # docker compose up --build
+make create-user USERNAME=admin ROLE=network_admin
 ```
 
+Пароль запрашивается с клавиатуры и сохраняется только в БД как argon2-хеш.
+Для ролей `storekeeper` и `store_admin` добавьте `STORE_ID=1`.
 API — http://localhost:8000 (`/docs`), PWA — http://localhost:8080.
 Остановка — Ctrl+C; `make dc-down`; полный сброс БД — `docker compose down -v`.
 
-### Локально: БД в Docker, API и фронт из исходников
+### Локально: API и БД в Docker, фронт из исходников
 
 ```bash
-python -m venv .venv
-cp .env.example .env
-make install
-make db
-make seed
-make api        # терминал 1, http://127.0.0.1:8000
+make dc-up
+make create-user USERNAME=admin ROLE=network_admin
 make web-install
-make web        # терминал 2, http://localhost:5173, proxy /api
+make web        # http://localhost:5173, proxy /api → :8000
 ```
 
-Нужны Python 3.11+, Node.js 20+, Docker и `make` (Windows: Chocolatey, WSL или Git Bash).
+Нужны Docker, Node.js 20+ и `make` (Windows: Chocolatey, WSL или Git Bash);
+Python 3.11+ нужен только для локального ruff/форматирования.
 
 ## Команды
 
 ```bash
 make help             # список целей
 make install          # зависимости backend
-make db               # только PostgreSQL в Docker
+make db               # только PostgreSQL (для кастомного DATABASE_URL)
 make db-down          # остановить PostgreSQL (данные сохраняются)
-make seed             # синтетические данные
-make api              # FastAPI локально :8000
-make test             # pytest
+make seed             # синтетические данные внутри api-контейнера
+make create-user      # пользователь в БД внутри api (USERNAME, ROLE, STORE_ID)
+make api              # FastAPI локально :8000 (для кастомного DATABASE_URL)
+make test             # pytest в Docker (БД доступна как db:5432)
 make web-install      # npm install в web/
 make web              # Vite :5173
 make web-build        # сборка web/dist
