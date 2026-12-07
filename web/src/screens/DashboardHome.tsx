@@ -118,16 +118,16 @@ export function DashboardHome() {
       {notice && <Alert type="success">{notice}</Alert>}
       <div className="kpi-grid">
         <Card title="Выручка за сегодня">
-          <strong className="kpi-value">{formatMoney(sales?.summary.total_revenue ?? '0')} ₽</strong>
+          <strong className="kpi-value kpi-value--plain">{formatMoney(sales?.summary.total_revenue ?? '0')} ₽</strong>
         </Card>
         <Card title="Продано за сегодня">
-          <strong className="kpi-value">{formatQuantity(sales?.summary.total_quantity ?? 0)} шт.</strong>
+          <strong className="kpi-value kpi-value--plain">{formatQuantity(sales?.summary.total_quantity ?? 0)} шт.</strong>
         </Card>
         <Card title="Требуют решения">
-          <strong className="kpi-value">{recommendations.length}</strong>
+          <strong className="kpi-value kpi-value--plain">{recommendations.length}</strong>
         </Card>
         <Card title="Предупреждения">
-          <strong className="kpi-value">
+          <strong className="kpi-value kpi-value--plain">
             {expiringProducts.length + alerts.low_stock.length}
           </strong>
         </Card>
@@ -152,7 +152,7 @@ export function DashboardHome() {
                     </div>
                   </div>
                   {allowDecide ? (
-                    <div className="row decision-actions">
+                    <div className="row decision-actions dashboard-decisions">
                       <Button
                         variant="success"
                         disabled={busyId === recommendation.id}
@@ -182,16 +182,25 @@ export function DashboardHome() {
             <p className="muted">Нет партий с истекающим сроком.</p>
           ) : (
             <ul className="list">
-              {expiringProducts.map((alert) => (
-                <li key={alert.product_id} className="list-row">
-                  <Link to={`/products/${alert.product_id}`}>
-                    {productName(products, alert.product_id)}
-                  </Link>
-                  <span className="muted">
-                    до {formatDate(alert.expiry_date)} · {alert.days_left} дн.
-                  </span>
-                </li>
-              ))}
+              {expiringProducts.map((alert) => {
+                const badgeClass =
+                  alert.days_left <= 2
+                    ? 'badge badge--danger'
+                    : alert.days_left <= 5
+                      ? 'badge badge--warning'
+                      : 'badge badge--neutral'
+                return (
+                  <li key={alert.product_id} className="list-row">
+                    <Link to={`/products/${alert.product_id}`}>
+                      {productName(products, alert.product_id)}
+                    </Link>
+                    <span className="list-row__meta">
+                      <span className="muted">до {formatDate(alert.expiry_date)}</span>
+                      <span className={badgeClass}>{alert.days_left} дн.</span>
+                    </span>
+                  </li>
+                )
+              })}
             </ul>
           )}
           <h3>Ниже минимального остатка</h3>
@@ -211,7 +220,9 @@ export function DashboardHome() {
               ))}
             </ul>
           )}
-          <Link to="/inventory">Открыть складские операции</Link>
+          <div className="card-actions">
+            <Link to="/inventory" className="btn btn--ghost btn--highlight">Открыть складские операции</Link>
+          </div>
         </Card>
       </div>
     </>

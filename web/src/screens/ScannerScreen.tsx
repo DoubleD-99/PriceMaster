@@ -89,12 +89,12 @@ export function ScannerScreen() {
         </div>
       </div>
       <Card>
-        <p className="muted">
+        <p className="muted scanner-intro">
           Наведите камеру на штрих-код или введите его вручную. После поиска откроется карточка товара.
         </p>
         <div id="scanner" ref={scannerRef} />
         {cameraError && <Alert type="warning">{cameraError}</Alert>}
-        <form className="stack" onSubmit={handleSubmit}>
+        <form className="stack scanner-form" onSubmit={handleSubmit}>
           <label className="field">
             <span className="field__label">Ввести штрих-код</span>
             <Input

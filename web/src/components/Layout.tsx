@@ -59,11 +59,6 @@ export function Layout() {
               Пользователи
             </NavLink>
           )}
-          {storeId !== null && (
-            <NavLink to="/settings" className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}>
-              Настройки
-            </NavLink>
-          )}
           {canSelectStore(userInfo?.role) && storeId === null && (
             <NavLink to="/select-store" className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}>
               Выбор магазина
@@ -77,6 +72,11 @@ export function Layout() {
             </span>
           )}
           {canSelectStore(userInfo?.role) && <StoreSelect />}
+          {storeId !== null && (
+            <NavLink to="/settings" className="btn btn--ghost">
+              Настройки
+            </NavLink>
+          )}
           <button type="button" className="btn btn--ghost btn--logout" onClick={handleLogout}>
             Выйти
           </button>

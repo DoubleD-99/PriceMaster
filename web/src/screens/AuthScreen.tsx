@@ -10,6 +10,7 @@ import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { useAuthStore } from '../stores/authStore'
 import { resolveStoreIdForSession, useStoreContext } from '../stores/storeContext'
+import { canSelectStore } from '../utils/permissions'
 
 export function AuthScreen() {
   const navigate = useNavigate()
@@ -28,8 +29,13 @@ export function AuthScreen() {
       const result = await loginRequest(username, password)
       const storeId = resolveStoreIdForSession(result.user_info)
       login(result.token, result.user_info)
-      setStoreId(storeId)
-      navigate(storeId === null ? '/select-store' : '/dashboard')
+      if (canSelectStore(result.user_info.role)) {
+        setStoreId(null)
+        navigate('/select-store')
+      } else {
+        setStoreId(storeId)
+        navigate('/dashboard')
+      }
     } catch (err) {
       setError(getLoginErrorMessage(err))
     } finally {
