@@ -58,7 +58,10 @@ services:
         condition: service_healthy
 
   # --- Тесты: внутри compose-сети, БД доступна как db:5432 ---
+  # Профиль `test` исключает сервис из `docker compose up`: образ и контейнер
+  # создаются только для одноразового `make test` (docker compose run --rm test).
   test:
+    profiles: ["test"]
     build:
       context: .
       dockerfile: backend/Dockerfile

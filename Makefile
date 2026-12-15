@@ -61,13 +61,14 @@ create-user: ## Создать пользователя в БД внутри api
 	docker compose run --rm api python -m backend.create_user --username "$(USERNAME)" --role "$(ROLE)" $(if $(STORE_ID),--store-id "$(STORE_ID)",)
 
 test: ## Прогнать unit + integration тесты внутри Docker (БД как db:5432)
-	docker compose run --rm test
+	docker compose --profile test run --rm test
 
 web-install: ## Установить зависимости фронтенда (npm install)
 	npm --prefix web install
 
-web: ## Запустить Vite dev-сервер (порт 5173, proxy /api -> :8000)
-	npm --prefix web run dev
+web: ## Vite dev-сервер на :8080 (останавливает web-контейнер, proxy /api -> :8000)
+	docker compose stop web
+	npm --prefix web run dev -- --port 8080 --strictPort
 
 web-build: ## Собрать статику фронтенда (web/dist)
 	npm --prefix web run build
