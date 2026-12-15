@@ -76,7 +76,7 @@ describe('api interceptors', () => {
     useAuthStore.setState({ token: 'jwt-token' })
     useNetworkStore.setState({ backendOnline: false })
 
-    await expect(api.post('/wms/receiving', {})).rejects.toThrow('Нет связи с сервером')
+    await expect(api.post('/wms/receiving', {})).rejects.toThrow('Сервер недоступен. Изменения не отправлены.')
     expect(adapter).not.toHaveBeenCalled()
   })
 
@@ -125,3 +125,6 @@ describe('api interceptors', () => {
     expect(useAuthStore.getState().sessionExpired).toBe(false)
   })
 })
+
+
+

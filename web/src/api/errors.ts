@@ -12,11 +12,14 @@ export function getErrorMessage(error: unknown): string {
       return 'Сессия истекла. Войдите снова.'
     }
     if (error.response === undefined) {
-      return 'Нет связи с сервером. Проверьте соединение.'
+      return ''
     }
     return 'Ошибка сервера. Попробуйте позже.'
   }
-  if (error instanceof Error) return error.message
+  if (error instanceof Error) {
+    if (error.message === '' || (error.message.startsWith('Нет связи с сервером') || error.message.startsWith('Сервер недоступен. Изменения не отправлены'))) return ''
+    return error.message
+  }
   return 'Неизвестная ошибка'
 }
 
@@ -38,9 +41,13 @@ export function getLoginErrorMessage(error: unknown): string {
     if (status === 401) {
       return 'Неверный логин или пароль.'
     }
-    if (status !== undefined && status >= 500) {
+    if (status === undefined) {
+      return ''
+    }
+    if (status >= 500) {
       return 'Сервис входа временно недоступен. Попробуйте позже.'
     }
   }
   return getErrorMessage(error)
 }
+

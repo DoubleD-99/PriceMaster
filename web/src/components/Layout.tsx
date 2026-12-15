@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 
 import { logoutSession } from '../api/endpoints'
@@ -13,6 +14,26 @@ export function Layout() {
   const userInfo = useAuthStore((state) => state.userInfo)
   const storeId = useStoreContext((state) => state.storeId)
   const { online } = useNetworkStatus()
+  const headerRef = useRef<HTMLElement | null>(null)
+  const [stacked, setStacked] = useState(false)
+
+  // Правый блок переносится на вторую строку — растягиваем навигацию
+  // на всю ширину и прижимаем правый блок вправо (класс topbar--stacked).
+  useEffect(() => {
+    const header = headerRef.current
+    if (!header) return
+    const update = () => {
+      const nav = header.querySelector('.nav')
+      const right = header.querySelector('.topbar__right')
+      if (!nav || !right) return
+      const isStacked = right.getBoundingClientRect().top > nav.getBoundingClientRect().top + 1
+      setStacked((prev) => (prev === isStacked ? prev : isStacked))
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(header)
+    update()
+    return () => observer.disconnect()
+  }, [userInfo?.role, storeId])
 
   async function handleLogout() {
     try {
@@ -27,11 +48,10 @@ export function Layout() {
     <div className="app">
       {!online && (
         <div className="offline-banner" role="status">
-          Нет связи с сервером. Данные могут быть устаревшими; приёмка, списание и решение по
-          рекомендациям недоступны.
+          Данные могут быть устаревшими; приёмка, списание и решение по рекомендациям временно недоступны.
         </div>
       )}
-      <header className="topbar">
+      <header ref={headerRef} className={`topbar${stacked ? ' topbar--stacked' : ''}`}>
         <nav className="nav">
           {storeId !== null && (
             <>
@@ -88,3 +108,4 @@ export function Layout() {
     </div>
   )
 }
+
