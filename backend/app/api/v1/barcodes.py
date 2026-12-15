@@ -1,12 +1,11 @@
 """Штрихкоды - GET /barcodes/{code}."""
 
 from fastapi import APIRouter
-from sqlalchemy import select
 
 from backend.app.api.deps import DbDep, UserDep
 from backend.app.api.errors import ApiError
-from backend.app.models import Barcode, Product
 from backend.app.schemas import ErrorResponse, ProductOut
+from backend.app.services import catalog
 
 router = APIRouter(tags=["Штрихкоды"])
 
@@ -21,11 +20,7 @@ router = APIRouter(tags=["Штрихкоды"])
     },
 )
 async def get_product_by_barcode(code: str, db: DbDep, user: UserDep) -> ProductOut:
-    row = await db.scalar(
-        select(Product)
-        .join(Barcode, Barcode.product_id == Product.id)
-        .where(Barcode.code == code)
-    )
+    row = await catalog.find_by_barcode(db, code)
     if row is None:
         raise ApiError(
             "BARCODE_NOT_FOUND",

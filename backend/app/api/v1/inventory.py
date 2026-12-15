@@ -1,10 +1,8 @@
 """Остатки - GET /inventory, GET /inventory/alerts."""
 
 from fastapi import APIRouter, Query
-from sqlalchemy import select
 
 from backend.app.api.deps import DbDep, StoreDep
-from backend.app.models import Inventory
 from backend.app.schemas import ErrorResponse, InventoryAlertsOut, InventoryOut
 from backend.app.services import wms
 
@@ -40,11 +38,5 @@ async def list_inventory(
     store_id: StoreDep,
     product_id: int | None = Query(default=None, description="Фильтр по товару"),
 ) -> list[InventoryOut]:
-    stmt = select(Inventory).where(Inventory.store_id == store_id)
-    if product_id is not None:
-        stmt = stmt.where(Inventory.product_id == product_id)
-    stmt = stmt.order_by(
-        Inventory.product_id, Inventory.expiry_date, Inventory.batch_date
-    )
-    rows = await db.scalars(stmt)
+    rows = await wms.list_batches(db, store_id=store_id, product_id=product_id)
     return [InventoryOut.model_validate(row) for row in rows]

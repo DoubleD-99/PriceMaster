@@ -1,11 +1,10 @@
 """Магазины - GET /stores."""
 
 from fastapi import APIRouter
-from sqlalchemy import select
 
 from backend.app.api.deps import DbDep, UserDep
-from backend.app.models import Store
 from backend.app.schemas import ErrorResponse, StoreOut
+from backend.app.services import stores
 
 router = APIRouter(tags=["Магазины"])
 
@@ -17,7 +16,5 @@ router = APIRouter(tags=["Магазины"])
     responses={401: {"model": ErrorResponse}},
 )
 async def list_stores(db: DbDep, user: UserDep) -> list[StoreOut]:
-    rows = await db.scalars(
-        select(Store).where(Store.id.in_(user.store_ids)).order_by(Store.id)
-    )
+    rows = await stores.list_stores(db, store_ids=user.store_ids)
     return [StoreOut.model_validate(row) for row in rows]

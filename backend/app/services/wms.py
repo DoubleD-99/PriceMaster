@@ -7,9 +7,10 @@
                в рамках одной транзакции; нехватка остатка — WmsError
                (WMS_INSUFFICIENT_STOCK, формат раздела 6.2);
 - alerts     — алёрты: срок годности < 3 дней, quantity < min_stock
-               (Приложение A, раздел 6).
+               (Приложение A, раздел 6);
+- list_batches — партии остатков магазина (GET /inventory).
 
-Вызывается роутером api/v1/wms; не зависит от HTTP.
+Вызывается роутерами api/v1/wms и api/v1/inventory; не зависит от HTTP.
 Числовые расчёты — только здесь или в calculations.py (docs/agents.md, правило 2).
 """
 
@@ -150,6 +151,25 @@ async def write_off(
 
     await db.flush()
     return written_off
+
+
+async def list_batches(
+    db: AsyncSession,
+    *,
+    store_id: int,
+    product_id: int | None = None,
+) -> list[Inventory]:
+    """Партии остатков магазина; опциональный фильтр по товару.
+
+    Порядок — по возрастанию product_id, затем FIFO: expiry_date, batch_date.
+    """
+    stmt = select(Inventory).where(Inventory.store_id == store_id)
+    if product_id is not None:
+        stmt = stmt.where(Inventory.product_id == product_id)
+    stmt = stmt.order_by(
+        Inventory.product_id, Inventory.expiry_date, Inventory.batch_date
+    )
+    return list((await db.scalars(stmt)).all())
 
 
 async def alerts(

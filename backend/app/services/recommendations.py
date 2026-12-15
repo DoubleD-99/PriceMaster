@@ -11,16 +11,18 @@ from decimal import Decimal
 
 from openai import APIError, OpenAIError
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.logging import safe_error_message
 from backend.app.models import (
+    Inventory,
     PriceHistory,
     PriceRecommendation,
     Product,
     StoreProduct,
 )
+from backend.app.schemas import RecommendationOut
 from backend.app.services import wms
 from backend.app.services.ai import agent
 from backend.app.services.calculations import round_money
@@ -81,6 +83,48 @@ async def list_recommendations(
         PriceRecommendation.id.desc(),
     )
     return list((await db.scalars(stmt)).all())
+
+
+async def with_current_values(
+    db: AsyncSession,
+    *,
+    store_id: int,
+    rows: list[PriceRecommendation],
+) -> list[RecommendationOut]:
+    """Дополнить рекомендации текущей ценой и остатком товара в магазине.
+
+    Текущие значения не хранятся в `price_recommendations` и читаются
+    отдельными запросами по набору `product_id` (без N+1).
+    """
+    product_ids = {row.product_id for row in rows}
+    if not product_ids:
+        return []
+    price_result = await db.execute(
+        select(StoreProduct.product_id, StoreProduct.current_price).where(
+            StoreProduct.store_id == store_id,
+            StoreProduct.product_id.in_(product_ids),
+            StoreProduct.is_active.is_(True),
+        )
+    )
+    prices = {product_id: Decimal(price) for product_id, price in price_result.all()}
+    stock_result = await db.execute(
+        select(Inventory.product_id, func.sum(Inventory.quantity))
+        .where(
+            Inventory.store_id == store_id,
+            Inventory.product_id.in_(product_ids),
+        )
+        .group_by(Inventory.product_id)
+    )
+    stocks = {product_id: int(total or 0) for product_id, total in stock_result.all()}
+    return [
+        RecommendationOut.model_validate(row).model_copy(
+            update={
+                "current_price": prices.get(row.product_id),
+                "current_stock": stocks.get(row.product_id, 0),
+            }
+        )
+        for row in rows
+    ]
 
 
 async def _get_pending(
