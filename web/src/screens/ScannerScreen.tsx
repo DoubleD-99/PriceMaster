@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Html5QrcodeScanner } from 'html5-qrcode'
+import { Html5Qrcode } from 'html5-qrcode'
 import { useNavigate } from 'react-router-dom'
 
 import { getErrorMessage } from '../api/errors'
@@ -12,11 +12,11 @@ import { Input } from '../components/ui/Input'
 import { Spinner } from '../components/ui/Spinner'
 
 const SCAN_DEBOUNCE_MS = 2_000
+const SCANNER_ELEMENT_ID = 'scanner'
 
 export function ScannerScreen() {
   const navigate = useNavigate()
-  const scannerRef = useRef<HTMLDivElement>(null)
-  const scannerInstance = useRef<Html5QrcodeScanner | null>(null)
+  const scannerRef = useRef<Html5Qrcode | null>(null)
   const lastScanRef = useRef(0)
   const [manualCode, setManualCode] = useState('')
   const [cameraError, setCameraError] = useState<string | null>(null)
@@ -48,31 +48,48 @@ export function ScannerScreen() {
   )
 
   useEffect(() => {
-    if (!scannerRef.current || scannerInstance.current !== null) return
-    let scanner: Html5QrcodeScanner
-    try {
-      scanner = new Html5QrcodeScanner(
-        scannerRef.current.id,
-        {
-          fps: 10,
-          qrbox: { width: 250, height: 250 },
-        },
-        false,
-      )
-      scanner.render(
-        (decodedText) => void handleCode(decodedText),
-        () => undefined,
-      )
-      scannerInstance.current = scanner
-    } catch (err) {
-      const message = `Камера недоступна: ${getErrorMessage(err)}`
-      queueMicrotask(() => setCameraError(message))
-      return
+    let cancelled = false
+    const scanner = new Html5Qrcode(SCANNER_ELEMENT_ID)
+    scannerRef.current = scanner
+
+    async function start() {
+      try {
+        setCameraError(null)
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          (decodedText) => {
+            void handleCode(decodedText)
+          },
+          () => undefined,
+        )
+        if (cancelled) {
+          await scanner.stop().catch(() => undefined)
+          scanner.clear()
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setCameraError(`Камера недоступна: ${getErrorMessage(err)}`)
+        }
+      }
     }
 
+    void start()
+
     return () => {
-      scanner.clear().catch(() => undefined)
-      scannerInstance.current = null
+      cancelled = true
+      scannerRef.current = null
+      void (async () => {
+        try {
+          if (scanner.isScanning) {
+            await scanner.stop()
+          }
+        } catch {
+          // ignore stop errors during unmount
+        } finally {
+          scanner.clear()
+        }
+      })()
     }
   }, [handleCode])
 
@@ -85,18 +102,19 @@ export function ScannerScreen() {
     <>
       <div className="page-header">
         <div>
-          <h1>Сканер штрих-кодов</h1>
+          <h1>Сканер штрих-кода</h1>
         </div>
       </div>
       <Card>
         <p className="muted scanner-intro">
-          Наведите камеру на штрих-код или введите его вручную. После поиска откроется карточка товара.
+          При открытии сканера запрашивается доступ к камере. Наведите камеру на штрих-код или
+          введите его вручную. После скана откроется карточка товара.
         </p>
-        <div id="scanner" ref={scannerRef} />
+        <div id={SCANNER_ELEMENT_ID} className="scanner-view" />
         {cameraError && <Alert type="warning">{cameraError}</Alert>}
         <form className="stack scanner-form" onSubmit={handleSubmit}>
           <label className="field">
-            <span className="field__label">Ввести штрих-код</span>
+            <span className="field__label">Ручной ввод штрих-кода</span>
             <Input
               value={manualCode}
               onChange={(event) => setManualCode(event.target.value)}
@@ -108,16 +126,16 @@ export function ScannerScreen() {
             {busy ? 'Поиск…' : 'Найти товар'}
           </Button>
         </form>
-        {busy && <Spinner label="Поиск товара…" />}
+        {busy && <Spinner label="Ищем товар…" />}
         {error && <Alert type="error">{error}</Alert>}
         {notFoundCode !== null && (
           <Alert type="warning">
-            Товар с кодом {notFoundCode} не найден. Можно оформить приёмку вручную.
+            Товар с кодом {notFoundCode} не найден. Можно принять его как новый.
             <Button
               variant="ghost"
               onClick={() => navigate(`/inventory?barcode=${encodeURIComponent(notFoundCode)}&operation=receiving`)}
             >
-              оформить приёмку
+              Принять товар
             </Button>
           </Alert>
         )}
