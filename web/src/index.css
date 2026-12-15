@@ -104,6 +104,7 @@ html::-webkit-scrollbar-thumb:hover {
 
 .nav {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   gap: 0.5rem;
   min-width: 0;
@@ -136,8 +137,10 @@ html::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.5rem 0.75rem;
   min-width: 0;
+  margin-left: auto;
 }
 
 .topbar__user {
@@ -1223,19 +1226,45 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 .users-status-col {
-  width: 10.5rem;
   white-space: nowrap;
 }
 
 @media (min-width: 681px) {
-  .users-store-col {
-    width: 12rem;
-    max-width: 12rem;
+  .users-login-col {
+    width: 13%;
+    white-space: nowrap;
   }
 
+  .users-login-text {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .users-role-col {
+    width: 22%;
+  }
+
+  .users-store-col {
+    width: 22%;
+    max-width: none;
+  }
+
+  .users-status-col {
+    width: 13%;
+  }
+
+  .users-actions-col {
+    width: 30%;
+  }
+
+  .users-role-col .store-select,
+  .users-role-col .store-select__trigger,
   .users-store-col .store-select,
   .users-store-col .store-select__trigger {
-    max-width: 12rem;
+    max-width: 100%;
   }
 }
 

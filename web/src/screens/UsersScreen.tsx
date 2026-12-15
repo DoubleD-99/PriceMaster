@@ -210,11 +210,11 @@ export function UsersScreen() {
               <table className="table" style={{ minWidth: 200 }}>
                 <thead>
                   <tr>
-                    <th>Логин</th>
-                    <th>Роль</th>
+                    <th className="users-login-col">Логин</th>
+                    <th className="users-role-col">Роль</th>
                     <th className="users-store-col">Магазин</th>
                     <th className="users-status-col">Статус</th>
-                    <th>Действия</th>
+                    <th className="users-actions-col">Действия</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -222,8 +222,10 @@ export function UsersScreen() {
                     const busy = busyId === user.id
                     return (
                       <tr key={user.id}>
-                        <td data-label="Логин">{user.username}</td>
-                        <td data-label="Роль">
+                        <td className="users-login-col" data-label="Логин">
+                          <span className="users-login-text">{user.username}</span>
+                        </td>
+                        <td className="users-role-col" data-label="Роль">
                           <Select
                             fullWidth
                             label={`Роль ${user.username}`}
