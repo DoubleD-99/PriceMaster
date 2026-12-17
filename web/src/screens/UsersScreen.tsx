@@ -20,6 +20,11 @@ const ROLE_OPTIONS = (Object.keys(ROLE_LABELS) as Role[]).map((role) => ({
 
 const ALL_STORES_OPTIONS = [{ value: 'all', label: 'Все магазины' }]
 
+const STATUS_OPTIONS = [
+  { value: 'active', label: 'Активен' },
+  { value: 'blocked', label: 'Заблокирован' },
+]
+
 type FormState = {
   username: string
   password: string
@@ -145,9 +150,9 @@ export function UsersScreen() {
         </div>
       </div>
 
-      <div className="stack">
+      <div className="stack users-screen">
         <Card title="Новый пользователь">
-          <form className="stack" onSubmit={handleCreate}>
+          <form className="stack users-create-form" onSubmit={handleCreate}>
             <div className="form-grid">
               <label className="field">
                 <span className="field__label">Логин</span>
@@ -202,14 +207,14 @@ export function UsersScreen() {
             <p className="muted">Загрузка…</p>
           ) : (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table" style={{ minWidth: 200 }}>
                 <thead>
                   <tr>
-                    <th>Логин</th>
-                    <th>Роль</th>
-                    <th>Магазин</th>
+                    <th className="users-login-col">Логин</th>
+                    <th className="users-role-col">Роль</th>
+                    <th className="users-store-col">Магазин</th>
                     <th className="users-status-col">Статус</th>
-                    <th>Действия</th>
+                    <th className="users-actions-col">Действия</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -217,8 +222,10 @@ export function UsersScreen() {
                     const busy = busyId === user.id
                     return (
                       <tr key={user.id}>
-                        <td>{user.username}</td>
-                        <td style={{ minWidth: 220 }}>
+                        <td className="users-login-col" data-label="Логин">
+                          <span className="users-login-text">{user.username}</span>
+                        </td>
+                        <td className="users-role-col" data-label="Роль">
                           <Select
                             fullWidth
                             label={`Роль ${user.username}`}
@@ -232,7 +239,7 @@ export function UsersScreen() {
                             }}
                           />
                         </td>
-                        <td style={{ minWidth: 220 }}>
+                        <td className="users-store-col" data-label="Магазин">
                           <Select
                             fullWidth
                             label={`Магазин ${user.username}`}
@@ -245,8 +252,17 @@ export function UsersScreen() {
                             placeholder="Магазин"
                           />
                         </td>
-                        <td className="users-status-col">{user.is_active ? 'Активен' : 'Заблокирован'}</td>
-                        <td>
+                        <td className="users-status-col" data-label="Статус">
+                          <Select
+                            fullWidth
+                            label={`Статус ${user.username}`}
+                            value={user.is_active ? 'active' : 'blocked'}
+                            options={STATUS_OPTIONS}
+                            disabled
+                            onChange={() => {}}
+                          />
+                        </td>
+                        <td data-label="Действия">
                           <div className="row decision-actions">
                             <Button
                               className="users-action-btn"

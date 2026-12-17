@@ -48,17 +48,19 @@ export function Select({
   const updatePosition = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect()
     if (rect === undefined) return
-    const width = Math.max(rect.width, 180)
+    const width = Math.min(Math.max(rect.width, 180), window.innerWidth - 24)
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))
     const spaceBelow = window.innerHeight - rect.bottom - 16
     const spaceAbove = rect.top - 16
-    const desiredHeight = 384
-    const openAbove = spaceBelow < desiredHeight && spaceAbove > spaceBelow
+    const optionCount = Math.max(options.length, 1)
+    const desiredHeight = Math.min(320, optionCount * 48 + 16)
+    const minUsable = Math.min(desiredHeight, 140)
+    const openAbove = spaceBelow < minUsable && spaceAbove > spaceBelow
     const availableHeight = openAbove ? spaceAbove : spaceBelow
     const maxHeight = Math.min(desiredHeight, Math.max(availableHeight, 120))
     const top = openAbove ? Math.max(12, rect.top - maxHeight - 8) : rect.bottom + 8
     setMenuPosition({ top, left, width, maxHeight })
-  }, [])
+  }, [options.length])
 
   useEffect(() => {
     if (!open) return

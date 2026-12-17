@@ -123,8 +123,15 @@ export default function App() {
           setStoreId(resolveStoreIdForSession(result.user_info))
         }
       })
-      .catch(() => {
-        if (!cancelled) useAuthStore.getState().expireSession()
+      .catch((err) => {
+        if (cancelled) return
+        const status = (err as { response?: { status?: number } })?.response?.status
+        const hasLocalSession = useAuthStore.getState().token !== null
+        // Если сервер/контейнер недоступен, сохраняем локальную сессию,
+        // чтобы PWA-оболочка оставалась доступной офлайн.
+        if (status === 401 || !hasLocalSession) {
+          useAuthStore.getState().expireSession()
+        }
       })
       .finally(() => {
         if (!cancelled) setAuthChecked(true)

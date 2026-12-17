@@ -256,13 +256,16 @@ export function ProductCardScreen() {
     const dataIndex = payload?.index ?? index
     const row = chartData[dataIndex]
     if (row === undefined) return <g />
+    const isFirst = dataIndex === 0
+    const isLast = dataIndex === chartData.length - 1
+    const textAnchor = isFirst ? 'start' : isLast ? 'end' : 'middle'
     return (
       <g className={className} style={{ fontSize: salesTickFontSize }} transform={`translate(${Number(x)},${Number(y) + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
-        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={salesTickFontSize}>
+        <text x={0} y={0} textAnchor={textAnchor} fill="#9aa0c3" fontSize={salesTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={Math.max(8, salesTickFontSize - 1)}>
+        <text x={0} y={15} textAnchor={textAnchor} fill="#7c83a8" fontSize={Math.max(8, salesTickFontSize - 1)}>
           {row.weekday}
         </text>
       </g>
@@ -286,13 +289,16 @@ export function ProductCardScreen() {
     const dataIndex = payload?.index ?? index
     const row = priceChartData[dataIndex]
     if (row === undefined) return <g />
+    const isFirst = dataIndex === 0
+    const isLast = dataIndex === priceChartData.length - 1
+    const textAnchor = isFirst ? 'start' : isLast ? 'end' : 'middle'
     return (
       <g className={className} style={{ fontSize: priceTickFontSize }} transform={`translate(${Number(x)},${Number(y) + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
-        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={priceTickFontSize}>
+        <text x={0} y={0} textAnchor={textAnchor} fill="#9aa0c3" fontSize={priceTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={Math.max(8, priceTickFontSize - 1)}>
+        <text x={0} y={15} textAnchor={textAnchor} fill="#7c83a8" fontSize={Math.max(8, priceTickFontSize - 1)}>
           {row.weekday}
         </text>
       </g>
@@ -303,13 +309,13 @@ export function ProductCardScreen() {
     <>
       <div className="page-header">
         <div>
-          <Link to="/inventory" className="muted">
+          <Link to="/inventory" className="btn btn--ghost btn--highlight">
             ← Склад
           </Link>
           <h1>{product?.name ?? `Товар #${id}`}</h1>
           <p className="muted">{product?.category ?? 'Категория не загружена'}</p>
         </div>
-        <div className="row">
+        <div className="row product-actions">
           <Button
             className="btn--highlight"
             variant="ghost"
@@ -355,8 +361,8 @@ export function ProductCardScreen() {
         </Card>
       </div>
       <Card>
-        <div className="filters-grid">
-          <div className="field">
+        <div className="filters-grid product-filters">
+          <div className="field product-period">
             <span className="field__label">Период</span>
             <Select
               label="Период графиков"
@@ -369,7 +375,7 @@ export function ProductCardScreen() {
               onChange={selectPeriod}
             />
           </div>
-          <label className="field">
+          <label className="field product-date-from">
             <span className="field__label">Дата от</span>
             <Input
               type="date"
@@ -380,7 +386,7 @@ export function ProductCardScreen() {
               }}
             />
           </label>
-          <label className="field">
+          <label className="field product-date-to">
             <span className="field__label">Дата до</span>
             <Input
               type="date"
@@ -391,7 +397,7 @@ export function ProductCardScreen() {
               }}
             />
           </label>
-          <div className="field field--action">
+          <div className="field field--action product-reset">
             <Button variant="ghost" className="btn--highlight" onClick={resetPeriod}>
               Сбросить
             </Button>
@@ -404,7 +410,7 @@ export function ProductCardScreen() {
         ) : (
           <div className="chart" ref={salesChartRef}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 8, right: 20, left: 20, bottom: 8 }}>
+              <AreaChart data={chartData} margin={{ top: 8, right: 20, left: 0, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
                 <XAxis
                   dataKey="date"
@@ -416,7 +422,7 @@ export function ProductCardScreen() {
                   interval="equidistantPreserveEnd"
                   minTickGap={4}
                 />
-                <YAxis tick={{ fill: '#9aa0c3', fontSize: salesTickFontSize }} />
+                <YAxis width={56} tick={{ fill: '#9aa0c3', fontSize: salesTickFontSize }} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}
                   labelStyle={TOOLTIP_TEXT_STYLE}
@@ -441,7 +447,7 @@ export function ProductCardScreen() {
         ) : (
           <div className="chart" ref={priceChartRef}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={priceChartData} margin={{ top: 8, right: 20, left: 20, bottom: 8 }}>
+              <AreaChart data={priceChartData} margin={{ top: 8, right: 20, left: 0, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
                 <XAxis
                   dataKey="date"
@@ -453,7 +459,7 @@ export function ProductCardScreen() {
                   interval="equidistantPreserveEnd"
                   minTickGap={4}
                 />
-                <YAxis tick={{ fill: '#9aa0c3', fontSize: priceTickFontSize }} />
+                <YAxis width={56} tick={{ fill: '#9aa0c3', fontSize: priceTickFontSize }} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}
                   labelStyle={TOOLTIP_TEXT_STYLE}
@@ -490,7 +496,7 @@ export function ProductCardScreen() {
             <p className="muted">Партий нет.</p>
           ) : (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table inventory-batches" style={{ minWidth: 200 }}>
                 <thead>
                   <tr>
                     <th>Партия</th>
@@ -502,10 +508,10 @@ export function ProductCardScreen() {
                 <tbody>
                   {inventory.map((batch) => (
                     <tr key={batch.id}>
-                      <td>№{batch.id}</td>
-                      <td>{formatDate(batch.batch_date)}</td>
-                      <td>{formatDate(batch.expiry_date)}</td>
-                      <td>{formatQuantity(batch.quantity)} шт.</td>
+                      <td data-label="Партия">№{batch.id}</td>
+                      <td data-label="Дата партии">{formatDate(batch.batch_date)}</td>
+                      <td data-label="Годен до">{formatDate(batch.expiry_date)}</td>
+                      <td data-label="Остаток">{formatQuantity(batch.quantity)} шт.</td>
                     </tr>
                   ))}
                 </tbody>
@@ -517,7 +523,7 @@ export function ProductCardScreen() {
           {priceHistory.length === 0 ? (
             <p className="muted">Изменений цены нет.</p>
           ) : (
-            <ul className="list">
+            <ul className="list price-history">
               {priceHistory.map((row) => (
                 <li key={row.id} className="list-row">
                   <span>

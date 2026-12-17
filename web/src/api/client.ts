@@ -6,8 +6,8 @@ import { useNetworkStore } from '../stores/networkStore'
 import { resolveStoreIdForSession, useStoreContext } from '../stores/storeContext'
 import type { ApiError, TokenResponse } from '../types/api'
 
-// baseURL пустой — запросы идут на тот же origin, который в dev проксирует
-// Vite, а в проде — nginx (single-origin, без CORS, D-11).
+// baseURL пустой - запросы идут на тот же origin, который в dev проксирует
+// Vite, а в проде - nginx (single-origin, без CORS, D-11).
 export const api = axios.create({
   baseURL: '',
 })
@@ -46,7 +46,7 @@ api.interceptors.request.use(async (config) => {
     !isPublicUrl(url) &&
     (!navigator.onLine || useNetworkStore.getState().backendOnline === false)
   ) {
-    return Promise.reject(new Error('Нет связи с сервером. Изменения не отправлены.'))
+    return Promise.reject(new Error('Сервер недоступен. Изменения не отправлены.'))
   }
 
   let token = useAuthStore.getState().token
@@ -88,3 +88,4 @@ api.interceptors.response.use(
     return Promise.reject(error)
   },
 )
+

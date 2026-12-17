@@ -31,6 +31,15 @@ export function formatDateTime(value: string): string {
   }).format(date)
 }
 
+export function formatTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
 export function todayISO(): string {
   return toISODate(new Date())
 }

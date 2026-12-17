@@ -43,7 +43,7 @@ API — http://localhost:8000 (`/docs`), PWA — http://localhost:8080.
 make dc-up
 make create-user USERNAME=admin ROLE=network_admin
 make web-install
-make web        # http://localhost:5173, proxy /api → :8000
+make web        # http://localhost:8080, proxy /api → :8000 (останавливает web-контейнер)
 ```
 
 Нужны Docker, Node.js 20+ и `make` (Windows: Chocolatey, WSL или Git Bash);
@@ -61,7 +61,7 @@ make create-user      # пользователь в БД внутри api (USERN
 make api              # FastAPI локально :8000 (для кастомного DATABASE_URL)
 make test             # pytest в Docker (БД доступна как db:5432)
 make web-install      # npm install в web/
-make web              # Vite :5173
+make web              # Vite :8080 (останавливает web-контейнер)
 make web-build        # сборка web/dist
 make web-test         # автотесты фронтенда (Vitest)
 make web-lint         # линт фронтенда (oxlint)

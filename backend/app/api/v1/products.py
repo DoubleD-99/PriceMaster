@@ -1,17 +1,16 @@
 """Товары - GET /products."""
 
 from fastapi import APIRouter
-from sqlalchemy import select
 
 from backend.app.api.deps import DbDep, StoreDep, UserDep
 from backend.app.api.errors import ApiError
-from backend.app.models import PriceHistory, Product, StoreProduct
 from backend.app.schemas import (
     ErrorResponse,
     PriceHistoryOut,
     ProductOut,
     ProductPriceOut,
 )
+from backend.app.services import catalog
 
 router = APIRouter(tags=["Товары"])
 
@@ -23,7 +22,7 @@ router = APIRouter(tags=["Товары"])
     responses={401: {"model": ErrorResponse}},
 )
 async def list_products(db: DbDep, user: UserDep) -> list[ProductOut]:
-    rows = await db.scalars(select(Product).order_by(Product.name))
+    rows = await catalog.list_products(db)
     return [ProductOut.model_validate(row) for row in rows]
 
 
@@ -42,13 +41,7 @@ async def get_product_price(
     db: DbDep,
     store_id: StoreDep,
 ) -> ProductPriceOut:
-    row = await db.scalar(
-        select(StoreProduct).where(
-            StoreProduct.product_id == product_id,
-            StoreProduct.store_id == store_id,
-            StoreProduct.is_active.is_(True),
-        )
-    )
+    row = await catalog.get_price(db, product_id=product_id, store_id=store_id)
     if row is None:
         raise ApiError(
             "PRICE_NOT_FOUND",
@@ -70,12 +63,5 @@ async def get_price_history(
     db: DbDep,
     store_id: StoreDep,
 ) -> list[PriceHistoryOut]:
-    rows = await db.scalars(
-        select(PriceHistory)
-        .where(
-            PriceHistory.product_id == product_id,
-            PriceHistory.store_id == store_id,
-        )
-        .order_by(PriceHistory.changed_at.desc(), PriceHistory.id.desc())
-    )
+    rows = await catalog.get_price_history(db, product_id=product_id, store_id=store_id)
     return [PriceHistoryOut.model_validate(row) for row in rows]

@@ -221,11 +221,13 @@ export function InventoryScreen() {
         {barcodeParam !== null && (
           <p className="muted">Штрих-код: {barcodeParam}. Товар подобран автоматически.</p>
         )}
-        {selectedProduct && (
-          <p className="muted">
-            <Link to={`/products/${selectedProduct.id}`}>Открыть карточку товара</Link> · Минимальный
-            остаток: {formatQuantity(selectedProduct.min_stock)} шт.
-          </p>
+                {selectedProduct && (
+          <div className="card-actions inventory-product-actions">
+            <Link to={`/products/${selectedProduct.id}`} className="btn btn--ghost btn--highlight">
+              Открыть карточку товара
+            </Link>
+            <span className="muted">Минимальный остаток: {formatQuantity(selectedProduct.min_stock)} шт.</span>
+          </div>
         )}
         <div className="tabs" role="tablist" aria-label="Операция">
           <button
@@ -257,7 +259,7 @@ export function InventoryScreen() {
         </div>
         {operation === 'receiving' ? (
           <form className="stack" onSubmit={handleReceiving}>
-            <div className="form-grid">
+            <div className="form-grid inventory-receiving">
               <label className="field">
                 <span className="field__label">Количество, шт.</span>
                 <QuantityStepper value={quantity} onChange={setQuantity} />
@@ -290,7 +292,7 @@ export function InventoryScreen() {
           </form>
         ) : (
           <form className="stack" onSubmit={handleWriteOff}>
-            <div className="form-grid">
+            <div className="form-grid inventory-writeoff">
               <label className="field">
                 <span className="field__label">Количество, шт.</span>
                 <QuantityStepper value={quantity} onChange={setQuantity} />
@@ -327,7 +329,7 @@ export function InventoryScreen() {
           <>
             <p className="muted">Всего на складе: {formatQuantity(totalQuantity)} шт.</p>
             <div className="table-wrap">
-              <table className="table">
+              <table className="table" style={{ minWidth: 200 }}>
                 <thead>
                   <tr>
                     <th>Партия</th>
@@ -339,10 +341,10 @@ export function InventoryScreen() {
                 <tbody>
                   {visibleInventory.map((item) => (
                     <tr key={item.id}>
-                      <td>№{item.id}</td>
-                      <td>{formatDate(item.batch_date)}</td>
-                      <td>{formatDate(item.expiry_date)}</td>
-                      <td>{formatQuantity(item.quantity)} шт.</td>
+                      <td data-label="Партия">№{item.id}</td>
+                      <td data-label="Дата партии">{formatDate(item.batch_date)}</td>
+                      <td data-label="Годен до">{formatDate(item.expiry_date)}</td>
+                      <td data-label="Остаток">{formatQuantity(item.quantity)} шт.</td>
                     </tr>
                   ))}
                 </tbody>
@@ -355,3 +357,4 @@ export function InventoryScreen() {
     </>
   )
 }
+

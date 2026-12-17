@@ -351,13 +351,16 @@ export function AnalyticsScreen() {
     if (row === undefined) return <g />
     const tx = Number(x)
     const ty = Number(y)
+    const isFirst = dataIndex === 0
+    const isLast = dataIndex === byDay.length - 1
+    const textAnchor = isFirst ? 'start' : isLast ? 'end' : 'middle'
     return (
       <g className={className} style={{ fontSize: dayTickFontSize }} transform={`translate(${tx},${ty + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
-        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={dayTickFontSize}>
+        <text x={0} y={0} textAnchor={textAnchor} fill="#9aa0c3" fontSize={dayTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor="middle" fill="#7c83a8" fontSize={Math.max(8, dayTickFontSize - 1)}>
+        <text x={0} y={15} textAnchor={textAnchor} fill="#7c83a8" fontSize={Math.max(8, dayTickFontSize - 1)}>
           {row.weekday}
         </text>
       </g>
@@ -377,8 +380,8 @@ export function AnalyticsScreen() {
         </div>
       </div>
       <Card>
-        <div className="filters-grid">
-          <div className="field">
+        <div className="filters-grid analytics-filters">
+          <div className="field analytics-period">
             <span className="field__label">Период</span>
             <Select
               label="Период аналитики"
@@ -391,7 +394,7 @@ export function AnalyticsScreen() {
               onChange={selectPeriod}
             />
           </div>
-          <div className="field">
+          <div className="field analytics-scope">
             <span className="field__label">Масштаб</span>
             {manageScope ? (
               <Select
@@ -414,7 +417,7 @@ export function AnalyticsScreen() {
               />
             )}
           </div>
-          <div className="field">
+          <div className="field analytics-category">
             <span className="field__label">Категория</span>
             <Select
               label="Категория товара"
@@ -428,12 +431,12 @@ export function AnalyticsScreen() {
               onChange={changeCategory}
             />
           </div>
-          <div className="field field--action">
+          <div className="field field--action analytics-reset">
             <Button className="btn--highlight" variant="ghost" style={metricButtonStyle} onClick={resetFilters}>
               Сбросить
             </Button>
           </div>
-          <label className="field">
+          <label className="field analytics-date-from">
             <span className="field__label">Дата от</span>
             <Input
               type="date"
@@ -444,7 +447,7 @@ export function AnalyticsScreen() {
               }}
             />
           </label>
-          <label className="field">
+          <label className="field analytics-date-to">
             <span className="field__label">Дата до</span>
             <Input
               type="date"
@@ -455,7 +458,7 @@ export function AnalyticsScreen() {
               }}
             />
           </label>
-          <div className="field">
+          <div className="field analytics-product">
             <span className="field__label">Товар</span>
             <ProductSearchPicker
               label="Товар"
@@ -466,7 +469,7 @@ export function AnalyticsScreen() {
               allowEmpty
             />
           </div>
-          <div className="field field--action">
+          <div className="field field--action analytics-apply">
             <Button
               className="btn--highlight"
               style={metricButtonStyle}
@@ -490,7 +493,7 @@ export function AnalyticsScreen() {
         <Spinner label="Загрузка аналитики…" />
       ) : (
         <>
-          <div className="kpi-grid" ref={kpiGridRef}>
+          <div className="kpi-grid analytics-kpis" ref={kpiGridRef}>
             <Card title="Выручка">
               <strong className="kpi-value kpi-value--plain">{formatMoney(data?.summary.total_revenue ?? '0')} ₽</strong>
             </Card>
@@ -517,7 +520,7 @@ export function AnalyticsScreen() {
                     <BarChart
                       data={byProduct}
                       layout="vertical"
-                      margin={{ top: 8, right: 32, left: 8, bottom: 0 }}
+                      margin={{ top: 8, right: 32, left: 0, bottom: 0 }}
                       onClick={applyProductFilter}
                       style={{ cursor: 'pointer' }}
                     >
@@ -569,7 +572,7 @@ export function AnalyticsScreen() {
                     <BarChart
                       data={byCategory}
                       layout="vertical"
-                      margin={{ top: 8, right: 32, left: 8, bottom: 0 }}
+                      margin={{ top: 8, right: 32, left: 0, bottom: 0 }}
                       onClick={applyCategoryFilter}
                       style={{ cursor: 'pointer' }}
                     >
@@ -621,7 +624,7 @@ export function AnalyticsScreen() {
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={byDay}
-                    margin={{ top: 8, right: 20, left: 20, bottom: 8 }}
+                    margin={{ top: 8, right: 20, left: 0, bottom: 8 }}
                     onClick={applyDayFilter}
                     style={{ cursor: 'pointer' }}
                   >
@@ -636,7 +639,7 @@ export function AnalyticsScreen() {
                       interval="equidistantPreserveEnd"
                       minTickGap={4}
                     />
-                    <YAxis tick={{ fill: '#9aa0c3', fontSize: dayTickFontSize }} />
+                    <YAxis width={56} tick={{ fill: '#9aa0c3', fontSize: dayTickFontSize }} />
                     <Tooltip
                       contentStyle={TOOLTIP_CONTENT_STYLE}
                       labelStyle={TOOLTIP_TEXT_STYLE}
@@ -656,7 +659,7 @@ export function AnalyticsScreen() {
               <p className="muted">Нет данных.</p>
             ) : (
               <div className="table-wrap">
-                <table className="table">
+                <table className="table" style={{ minWidth: 200 }}>
                   <thead>
                     <tr>
                       <th>Дата</th>
@@ -670,12 +673,12 @@ export function AnalyticsScreen() {
                   <tbody>
                     {[...(data?.by_day ?? [])].reverse().map((row) => (
                       <tr key={row.date}>
-                        <td>{formatDate(row.date)}</td>
-                        <td>{formatMoney(row.revenue)} ₽</td>
-                        <td>{formatMoney(row.profit)} ₽</td>
-                        <td>{formatQuantity(row.quantity)} шт.</td>
-                        <td>{formatQuantity(row.sales_count)}</td>
-                        <td>{formatMoney(row.average_check)} ₽</td>
+                        <td data-label="Дата">{formatDate(row.date)}</td>
+                        <td data-label="Выручка">{formatMoney(row.revenue)} ₽</td>
+                        <td data-label="Прибыль">{formatMoney(row.profit)} ₽</td>
+                        <td data-label="Количество">{formatQuantity(row.quantity)} шт.</td>
+                        <td data-label="Продаж">{formatQuantity(row.sales_count)}</td>
+                        <td data-label="Средний чек">{formatMoney(row.average_check)} ₽</td>
                       </tr>
                     ))}
                   </tbody>

@@ -17,7 +17,7 @@ import { Select } from '../components/ui/Select'
 import type { SelectOption } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
 import { productName } from '../utils/catalog'
-import { formatDateTime, formatMoney, formatQuantity } from '../utils/format'
+import { formatDate, formatMoney, formatQuantity, formatTime } from '../utils/format'
 import { canAnalyze, canDecide } from '../utils/permissions'
 import { useAuthStore } from '../stores/authStore'
 import {
@@ -131,7 +131,7 @@ export function RecommendationsScreen() {
         <div>
           <h1>Рекомендации</h1>
         </div>
-        <div className="row">
+        <div className="row recommendations-controls">
           <div className="field">
             <span className="field__label">Статус</span>
             <Select
@@ -143,7 +143,7 @@ export function RecommendationsScreen() {
           </div>
           {allowAnalyze && (
             <>
-              <div className="field">
+              <div className="field limit-field">
                 <span className="field__label">Лимит анализа</span>
                 <span className="stepper">
                   <button
@@ -193,7 +193,7 @@ export function RecommendationsScreen() {
           <p className="muted">Рекомендаций с таким статусом нет.</p>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table table--recommendations" style={{ minWidth: 200 }}>
               <thead>
                 <tr>
                   <th>Товар</th>
@@ -210,26 +210,31 @@ export function RecommendationsScreen() {
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.id}>
-                    <td>
+                    <td data-label="Товар">
                       <Link to={`/products/${row.product_id}`}>
                         {productName(products, row.product_id)}
                       </Link>
                     </td>
-                    <td>{ACTION_LABELS[row.action_type]}</td>
-                    <td>
+                    <td data-label="Действие">{ACTION_LABELS[row.action_type]}</td>
+                    <td data-label="Показатель">
                       {row.action_type === 'reorder' || row.action_type === 'write_off'
                         ? `${formatQuantity(row.current_stock ?? 0)} шт.`
                         : row.current_price
                           ? `${formatMoney(row.current_price, 1)} ₽`
                           : '-'}
                     </td>
-                    <td>{formatRecommendationValue(row)}</td>
-                    <td className="table__reasoning">{row.reasoning}</td>
-                    <td>{formatMoney(row.expected_impact)}₽</td>
-                    <td>{STATUS_LABELS[row.status]}</td>
-                    <td>{formatDateTime(row.created_at)}</td>
+                    <td data-label="Значение">{formatRecommendationValue(row)}</td>
+                    <td className="table__reasoning" data-label="Обоснование">{row.reasoning}</td>
+                    <td data-label="Эффект">{formatMoney(row.expected_impact)}₽</td>
+                    <td data-label="Статус">{STATUS_LABELS[row.status]}</td>
+                    <td data-label="Создано">
+                      <span className="datetime-stack">
+                        <span>{formatDate(row.created_at)}</span>
+                        <span className="datetime-stack__time">{formatTime(row.created_at)}</span>
+                      </span>
+                    </td>
                     {allowDecide && (
-                      <td>
+                      <td data-label="Действия">
                         {row.status === 'pending' ? (
                           <div className="row decision-actions">
                             <Button
