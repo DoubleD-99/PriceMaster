@@ -71,6 +71,21 @@ make dc-down          # остановить Docker-сервисы
 
 Линт и формат: `ruff check .`, `ruff format --check .`. CI — `.github/workflows/ci.yml`.
 
+### Деплой на VPS
+
+`scripts/deploy.ps1` собирает образы локально, закачивает их по `ssh pm-demo`
+и пересоздаёт `api`/`web` на VPS **без сборки на сервере**. Текущие теги
+читаются из `.env` на VPS и увеличиваются на patch-версию; их можно задать
+явно параметрами `-ApiTag` / `-WebTag`. Бэкап `.env` создаётся на сервере
+автоматически. Флаг `-RemoveOldImages` удаляет старые теги образов после
+успешного деплоя.
+
+```powershell
+.\scripts\deploy.ps1
+.\scripts\deploy.ps1 -ApiTag v1.0.5 -WebTag v1.0.8 -RemoveOldImages
+.\scripts\deploy.ps1 -SkipBuild   # если образы уже собраны
+```
+
 ## Документация
 
 | Документ | Содержание |
