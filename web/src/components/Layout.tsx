@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 
 import { logoutSession } from '../api/endpoints'
 import { StoreSelect } from './StoreSelect'
 import { useNetworkStatus } from '../hooks/useNetworkStatus'
+import { usePullToRefresh } from '../hooks/usePullToRefresh'
 import { useAuthStore } from '../stores/authStore'
 import { useStoreContext } from '../stores/storeContext'
 import { ROLE_LABELS, canManageUsers, canSelectStore, canViewAnalyticsScreen } from '../utils/permissions'
@@ -12,10 +13,13 @@ export function Layout() {
   const navigate = useNavigate()
   const logout = useAuthStore((state) => state.logout)
   const userInfo = useAuthStore((state) => state.userInfo)
+  const showUserOnMobile = userInfo?.role === 'storekeeper' || userInfo?.role === 'store_admin'
   const storeId = useStoreContext((state) => state.storeId)
   const { online } = useNetworkStatus()
   const headerRef = useRef<HTMLElement | null>(null)
   const [stacked, setStacked] = useState(false)
+  const handleRefresh = useCallback(() => window.location.reload(), [])
+  const { pullDistance, refreshing } = usePullToRefresh({ onRefresh: handleRefresh })
 
   // Правый блок переносится на вторую строку — растягиваем навигацию
   // на всю ширину и прижимаем правый блок вправо (класс topbar--stacked).
@@ -46,6 +50,12 @@ export function Layout() {
 
   return (
     <div className="app">
+      {(pullDistance > 0 || refreshing) && (
+        <div className="pull-to-refresh" role="status" aria-live="polite">
+          <span className="pull-to-refresh__indicator" aria-hidden="true" />
+          {refreshing ? 'Обновление...' : pullDistance >= 72 ? 'Отпустите для обновления' : 'Потяните вниз для обновления'}
+        </div>
+      )}
       {!online && (
         <div className="offline-banner" role="status">
           Данные могут быть устаревшими; приёмка, списание и решение по рекомендациям временно недоступны.
@@ -87,7 +97,9 @@ export function Layout() {
         </nav>
         <div className="topbar__right">
           {userInfo && (
-            <span className="muted topbar__user">
+            <span
+              className={`muted topbar__user${showUserOnMobile ? ' topbar__user--mobile' : ''}`}
+            >
               {userInfo.username} · {ROLE_LABELS[userInfo.role]}
             </span>
           )}

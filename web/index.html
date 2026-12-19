@@ -2,6 +2,22 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
+    <style>
+      #offline-startup-banner {
+        display: none;
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 9999;
+        box-sizing: border-box;
+        padding: 0.55rem 0.75rem;
+        background: #f59e0b;
+        color: #172033;
+        font: 600 0.9rem/1.4 system-ui, sans-serif;
+        text-align: center;
+      }
+    </style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/pwa-180.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -10,6 +26,18 @@
     <title>PriceMaster</title>
   </head>
   <body>
+    <div id="offline-startup-banner" role="status">Нет сети: доступны только кэшированные данные. Проверьте соединение и обновите страницу.</div>
+    <script>
+      (function () {
+        function updateOfflineBanner() {
+          var banner = document.getElementById('offline-startup-banner')
+          if (banner !== null) banner.style.display = navigator.onLine ? 'none' : 'block'
+        }
+        updateOfflineBanner()
+        window.addEventListener('online', updateOfflineBanner)
+        window.addEventListener('offline', updateOfflineBanner)
+      })()
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

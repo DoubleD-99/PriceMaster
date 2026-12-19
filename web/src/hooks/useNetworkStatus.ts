@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-import { checkHealth } from '../api/endpoints'
+import { API_ORIGIN } from '../api/client'
 import { useNetworkStore } from '../stores/networkStore'
 
 export function useNetworkStatus() {
@@ -11,7 +11,15 @@ export function useNetworkStatus() {
     let cancelled = false
 
     async function check() {
-      const online = navigator.onLine ? await checkHealth() : false
+      let online = false
+      if (navigator.onLine) {
+        try {
+          const response = await fetch(`${API_ORIGIN}/health`, { cache: 'no-store' })
+          online = response.ok
+        } catch {
+          online = false
+        }
+      }
       if (!cancelled) setBackendOnline(online)
     }
 
