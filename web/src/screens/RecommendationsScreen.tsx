@@ -138,6 +138,7 @@ export function RecommendationsScreen() {
               label="Статус"
               value={status}
               options={STATUS_OPTIONS}
+              menuMinWidth={0}
               onChange={(next) => setStatus(next as RecommendationStatus | '')}
             />
           </div>
