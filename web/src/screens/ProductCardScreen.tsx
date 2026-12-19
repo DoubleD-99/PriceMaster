@@ -17,7 +17,7 @@ import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
-import { dayLabel, chartTickFontSize, weekdayShort } from '../utils/chart'
+import { chartTickFontSize, dayLabel, weekdayShort } from '../utils/chart'
 import {
   addDaysISO,
   formatDate,
@@ -251,21 +251,26 @@ export function ProductCardScreen() {
     y?: number | string
     index?: number
     className?: string
-    payload?: { index?: number; value?: string | number }
+    payload?: { index?: number; value?: string | number; coordinate?: number; offset?: number }
   }) {
     const dataIndex = payload?.index ?? index
     const row = chartData[dataIndex]
     if (row === undefined) return <g />
-    const isFirst = dataIndex === 0
-    const isLast = dataIndex === chartData.length - 1
-    const textAnchor = isFirst ? 'start' : isLast ? 'end' : 'middle'
+    const tx = x
+    const textAnchor = 'middle'
     return (
-      <g className={className} style={{ fontSize: salesTickFontSize }} transform={`translate(${Number(x)},${Number(y) + 10})`}>
+      <g className={className} style={{ fontSize: salesTickFontSize }} transform={`translate(${tx},${Number(y) + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
         <text x={0} y={0} textAnchor={textAnchor} fill="#9aa0c3" fontSize={salesTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor={textAnchor} fill="#7c83a8" fontSize={Math.max(8, salesTickFontSize - 1)}>
+        <text
+          x={0}
+          y={15}
+          textAnchor="middle"
+          fill="#7c83a8"
+          fontSize={Math.max(8, salesTickFontSize - 1)}
+        >
           {row.weekday}
         </text>
       </g>
@@ -284,21 +289,26 @@ export function ProductCardScreen() {
     y?: number | string
     index?: number
     className?: string
-    payload?: { index?: number; value?: string | number }
+    payload?: { index?: number; value?: string | number; coordinate?: number; offset?: number }
   }) {
     const dataIndex = payload?.index ?? index
     const row = priceChartData[dataIndex]
     if (row === undefined) return <g />
-    const isFirst = dataIndex === 0
-    const isLast = dataIndex === priceChartData.length - 1
-    const textAnchor = isFirst ? 'start' : isLast ? 'end' : 'middle'
+    const tx = x
+    const textAnchor = 'middle'
     return (
-      <g className={className} style={{ fontSize: priceTickFontSize }} transform={`translate(${Number(x)},${Number(y) + 10})`}>
+      <g className={className} style={{ fontSize: priceTickFontSize }} transform={`translate(${tx},${Number(y) + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
         <text x={0} y={0} textAnchor={textAnchor} fill="#9aa0c3" fontSize={priceTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor={textAnchor} fill="#7c83a8" fontSize={Math.max(8, priceTickFontSize - 1)}>
+        <text
+          x={0}
+          y={15}
+          textAnchor="middle"
+          fill="#7c83a8"
+          fontSize={Math.max(8, priceTickFontSize - 1)}
+        >
           {row.weekday}
         </text>
       </g>
@@ -341,9 +351,12 @@ export function ProductCardScreen() {
       {notice && <Alert type="success">{notice}</Alert>}
       {recommendationsLoading && <Spinner label="Генерация рекомендации…" />}
       {product === null && !error && <Alert type="warning">Товар не найден в каталоге.</Alert>}
-      <div className="kpi-grid">
+      <div className="kpi-grid product-kpis">
         <Card title="Себестоимость">
           <strong className="kpi-value">{formatMoney(product?.base_cost ?? '0')} ₽</strong>
+        </Card>
+        <Card title="Минимальный остаток">
+          <strong className="kpi-value">{formatQuantity(product?.min_stock ?? 0)} шт.</strong>
         </Card>
         <Card title="Текущая цена">
           <strong className="kpi-value">
@@ -352,9 +365,6 @@ export function ProductCardScreen() {
         </Card>
         <Card title="Остаток">
           <strong className="kpi-value">{formatQuantity(totalQuantity)} шт.</strong>
-        </Card>
-        <Card title="Минимальный остаток">
-          <strong className="kpi-value">{formatQuantity(product?.min_stock ?? 0)} шт.</strong>
         </Card>
         <Card title="Срок годности">
           <strong className="kpi-value">{product?.shelf_life_days ?? 0} дн.</strong>
@@ -410,7 +420,7 @@ export function ProductCardScreen() {
         ) : (
           <div className="chart" ref={salesChartRef}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 8, right: 20, left: 0, bottom: 8 }}>
+              <AreaChart data={chartData} margin={{ top: 8, right: 20, left: -6, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
                 <XAxis
                   dataKey="date"
@@ -419,10 +429,10 @@ export function ProductCardScreen() {
                   axisLine={false}
                   height={48}
                   tickMargin={8}
-                  interval="equidistantPreserveEnd"
+                  interval="preserveStartEnd"
                   minTickGap={4}
                 />
-                <YAxis width={56} tick={{ fill: '#9aa0c3', fontSize: salesTickFontSize }} />
+                <YAxis width={48} tick={{ fill: '#9aa0c3', fontSize: salesTickFontSize }} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}
                   labelStyle={TOOLTIP_TEXT_STYLE}
@@ -447,7 +457,7 @@ export function ProductCardScreen() {
         ) : (
           <div className="chart" ref={priceChartRef}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={priceChartData} margin={{ top: 8, right: 20, left: 0, bottom: 8 }}>
+              <AreaChart data={priceChartData} margin={{ top: 8, right: 20, left: -6, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#232a45" />
                 <XAxis
                   dataKey="date"
@@ -456,10 +466,10 @@ export function ProductCardScreen() {
                   axisLine={false}
                   height={48}
                   tickMargin={8}
-                  interval="equidistantPreserveEnd"
+                  interval="preserveStartEnd"
                   minTickGap={4}
                 />
-                <YAxis width={56} tick={{ fill: '#9aa0c3', fontSize: priceTickFontSize }} />
+                <YAxis width={48} tick={{ fill: '#9aa0c3', fontSize: priceTickFontSize }} />
                 <Tooltip
                   contentStyle={TOOLTIP_CONTENT_STYLE}
                   labelStyle={TOOLTIP_TEXT_STYLE}
