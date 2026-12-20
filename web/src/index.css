@@ -2116,6 +2116,26 @@ html::-webkit-scrollbar-thumb:hover {
   }
 }
 
+#qr-shaded-region {
+  display: none !important;
+}
+
+@media (min-width: 681px) {
+  #scanner {
+    max-height: 540px;
+    overflow: hidden;
+  }
+
+  #scanner video,
+  #scanner canvas,
+  #scanner img {
+    width: 100%;
+    max-width: 100%;
+    height: 540px !important;
+    object-fit: cover;
+  }
+}
+
 @media (max-width: 480px) {
   .nav-link {
     height: 2rem;
