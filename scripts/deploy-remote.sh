@@ -14,12 +14,15 @@ cd "$REMOTE_DIR"
 OLD_API="$(grep -E '^API_IMAGE=' .env | cut -d= -f2-)"
 OLD_WEB="$(grep -E '^WEB_IMAGE=' .env | cut -d= -f2-)"
 
+API_IMAGE="pricemaster-api:$API_TAG"
+WEB_IMAGE="pricemaster-web:$WEB_TAG"
+
 cp .env ".env.bak.$(date +%Y%m%d%H%M%S)"
 
 docker load -i "$ARCHIVE"
 
-sed -i "s|^API_IMAGE=.*|API_IMAGE=$API_TAG|" .env
-sed -i "s|^WEB_IMAGE=.*|WEB_IMAGE=$WEB_TAG|" .env
+sed -i "s|^API_IMAGE=.*|API_IMAGE=$API_IMAGE|" .env
+sed -i "s|^WEB_IMAGE=.*|WEB_IMAGE=$WEB_IMAGE|" .env
 
 docker compose -f "$COMPOSE_FILE" up -d --force-recreate api web
 
@@ -48,7 +51,7 @@ rm -f "$ARCHIVE"
 
 if [ "$REMOVE_OLD" = true ]; then
   for old in $OLD_API $OLD_WEB; do
-    if [ "$old" != "$API_TAG" ] && [ "$old" != "$WEB_TAG" ]; then
+    if [ "$old" != "$API_IMAGE" ] && [ "$old" != "$WEB_IMAGE" ]; then
       docker rmi "$old" 2>/dev/null || true
     fi
   done

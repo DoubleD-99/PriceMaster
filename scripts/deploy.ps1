@@ -30,12 +30,12 @@ function Invoke-Checked {
 
 function Get-NextTag {
   param([string] $Current)
-  if ($Current -match '^(?<prefix>.*:)?v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$') {
-    $prefix = $Matches['prefix']
+  # $Current may be "v1.0.1" or "pricemaster-api:v1.0.1"; return only the version tag.
+  if ($Current -match '(^|:)v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$') {
     $major = $Matches['major']
     $minor = $Matches['minor']
     $patch = [int] $Matches['patch'] + 1
-    return "${prefix}v${major}.${minor}.${patch}"
+    return "v${major}.${minor}.${patch}"
   }
   return 'v' + (Get-Date -Format 'yyyyMMddHHmmss')
 }
