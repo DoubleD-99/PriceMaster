@@ -8,9 +8,22 @@ import type { ApiError, TokenResponse } from '../types/api'
 
 // baseURL пустой - запросы идут на тот же origin, который в dev проксирует
 // Vite, а в проде - nginx (single-origin, без CORS, D-11).
+function resolveApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL?.trim()
+  if (configured !== undefined && configured !== '') return configured.replace(/\/$/, '')
+  // Capacitor загружает собранную статику из локального origin; без явного
+  // VITE_API_BASE_URL используем боевой API, как и при remote-конфигурации.
+  if (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:') {
+    return 'https://pm-demo.mooo.com'
+  }
+  return ''
+}
+
 export const api = axios.create({
-  baseURL: '',
+  baseURL: resolveApiBaseUrl(),
 })
+
+export const API_ORIGIN = api.defaults.baseURL === '' ? window.location.origin : api.defaults.baseURL
 
 const PUBLIC_URLS = ['/auth/login', '/auth/refresh', '/auth/logout', '/health']
 

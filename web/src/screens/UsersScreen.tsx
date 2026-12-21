@@ -179,6 +179,7 @@ export function UsersScreen() {
                   label="Роль"
                   value={form.role}
                   options={ROLE_OPTIONS}
+                  menuMinWidth={0}
                   onChange={(value) => setForm((current) => ({ ...current, role: value as Role }))}
                 />
               </label>
@@ -190,6 +191,7 @@ export function UsersScreen() {
                   value={form.role === 'network_admin' ? 'all' : form.store_id}
                   options={form.role === 'network_admin' ? ALL_STORES_OPTIONS : storeOptions}
                   disabled={form.role === 'network_admin'}
+                  menuMinWidth={0}
                   onChange={(value) => setForm((current) => ({ ...current, store_id: value }))}
                   placeholder="Выберите магазин"
                 />
@@ -231,6 +233,7 @@ export function UsersScreen() {
                             label={`Роль ${user.username}`}
                             value={user.role}
                             options={ROLE_OPTIONS}
+                            menuMinWidth={0}
                             onChange={(value) => {
                               const role = value as Role
                                 const storeId =
@@ -246,6 +249,7 @@ export function UsersScreen() {
                             value={user.role === 'network_admin' ? 'all' : user.store_id ? String(user.store_id) : ''}
                             options={user.role === 'network_admin' ? ALL_STORES_OPTIONS : storeOptions}
                             disabled={user.role === 'network_admin'}
+                            menuMinWidth={0}
                             onChange={(value) =>
                               void mutateRow(user.id, { store_id: Number(value) })
                             }
@@ -267,7 +271,10 @@ export function UsersScreen() {
                             <Button
                               className="users-action-btn"
                               variant={user.is_active ? 'danger' : 'success'}
-                              disabled={busy}
+                              disabled={
+                                busy ||
+                                (user.is_active && user.role === 'network_admin')
+                              }
                               onClick={() =>
                                 void mutateRow(user.id, { is_active: !user.is_active })
                               }

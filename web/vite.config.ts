@@ -21,6 +21,8 @@ const API_PREFIXES = [
 ]
 
 export default defineConfig({
+  // Относительные пути работают и в nginx SPA, и в Capacitor (локальная stats).
+  base: './',
   plugins: [
     react(),
     VitePWA({

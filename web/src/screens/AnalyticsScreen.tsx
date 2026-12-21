@@ -12,7 +12,7 @@ import { ProductSearchPicker } from '../components/ui/ProductSearchPicker'
 import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
 import { productName } from '../utils/catalog'
-import { axisLabelMaxChars, axisLabelWidth, chartTickFontSize, splitChartLabel, weekdayShort } from '../utils/chart'
+import { axisLabelWidth, chartTickFontSize, splitChartLabel, weekdayShort } from '../utils/chart'
 import { addDaysISO, formatDate, formatMoney, formatQuantity, todayISO, toNumber } from '../utils/format'
 import { canManageScope } from '../utils/permissions'
 import { useElementWidth } from '../hooks/useElementWidth'
@@ -86,8 +86,9 @@ interface ChartTickProps {
   x?: number | string
   y?: number | string
   index?: number
+  visibleTicksCount?: number
   className?: string
-  payload?: { index?: number; value?: string | number }
+  payload?: { index?: number; value?: string | number; coordinate?: number; offset?: number }
 }
 
 export function AnalyticsScreen() {
@@ -302,8 +303,8 @@ export function AnalyticsScreen() {
   }
 
   function renderWrappedTick(label: string, x: number, y: number, chartWidth: number | undefined, onClick: () => void) {
-    const lines = splitChartLabel(label, axisLabelMaxChars(chartWidth))
     const fontSize = chartTickFontSize(chartWidth)
+    const lines = splitChartLabel(label, axisLabelWidth(chartWidth) - 12, fontSize)
     const startY = -((lines.length - 1) * AXIS_LABEL_LINE_HEIGHT) / 2 + 4
     return (
       <g transform={`translate(${x},${y})`}>
@@ -349,18 +350,21 @@ export function AnalyticsScreen() {
     const dataIndex = payload?.index ?? index
     const row = byDay[dataIndex]
     if (row === undefined) return <g />
-    const tx = Number(x)
     const ty = Number(y)
-    const isFirst = dataIndex === 0
-    const isLast = dataIndex === byDay.length - 1
-    const textAnchor = isFirst ? 'start' : isLast ? 'end' : 'middle'
+    // Все подписи, включая крайние, рисуются по центру под своим днём.
     return (
-      <g className={className} style={{ fontSize: dayTickFontSize }} transform={`translate(${tx},${ty + 10})`}>
+      <g className={className} style={{ fontSize: dayTickFontSize }} transform={`translate(${Number(x)},${ty + 10})`}>
         <title>{formatDate(row.fullDate)}</title>
-        <text x={0} y={0} textAnchor={textAnchor} fill="#9aa0c3" fontSize={dayTickFontSize}>
+        <text x={0} y={0} textAnchor="middle" fill="#9aa0c3" fontSize={dayTickFontSize}>
           {row.date}
         </text>
-        <text x={0} y={15} textAnchor={textAnchor} fill="#7c83a8" fontSize={Math.max(8, dayTickFontSize - 1)}>
+        <text
+          x={0}
+          y={15}
+          textAnchor="middle"
+          fill="#7c83a8"
+          fontSize={Math.max(8, dayTickFontSize - 1)}
+        >
           {row.weekday}
         </text>
       </g>
@@ -636,7 +640,7 @@ export function AnalyticsScreen() {
                       axisLine={false}
                       height={48}
                       tickMargin={8}
-                      interval="equidistantPreserveEnd"
+                      interval="preserveStartEnd"
                       minTickGap={4}
                     />
                     <YAxis width={56} tick={{ fill: '#9aa0c3', fontSize: dayTickFontSize }} />

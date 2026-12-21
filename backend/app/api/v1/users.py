@@ -114,15 +114,21 @@ async def update_user(
     new_active = (
         body.is_active if "is_active" in body.model_fields_set else user.is_active
     )
+    if user.role_enum is Role.NETWORK_ADMIN and user.is_active and new_active is False:
+        raise ApiError(
+            "CONFLICT",
+            "Нельзя заблокировать активного администратора сети",
+            status_code=409,
+        )
     if (
         user.role_enum is Role.NETWORK_ADMIN
         and user.is_active
-        and (role is not Role.NETWORK_ADMIN or new_active is False)
+        and role is not Role.NETWORK_ADMIN
         and await _active_admins(db) <= 1
     ):
         raise ApiError(
             "CONFLICT",
-            "Нельзя отключить или понизить последнего администратора сети",
+            "Нельзя понизить последнего администратора сети",
             status_code=409,
         )
 

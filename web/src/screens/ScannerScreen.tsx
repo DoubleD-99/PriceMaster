@@ -10,9 +10,24 @@ import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { Spinner } from '../components/ui/Spinner'
+import { useAuthStore } from '../stores/authStore'
 
 const SCAN_DEBOUNCE_MS = 2_000
 const SCANNER_ELEMENT_ID = 'scanner'
+const SCAN_BOX_MAX_WIDTH = 520
+const SCAN_BOX_MAX_HEIGHT = 220
+
+function scanBoxSize(): { width: number; height: number } {
+  const width = Math.min(
+    SCAN_BOX_MAX_WIDTH,
+    Math.max(280, Math.round(window.innerWidth * 0.9)),
+  )
+  const height = Math.min(
+    SCAN_BOX_MAX_HEIGHT,
+    Math.max(140, Math.round(width * 0.4)),
+  )
+  return { width, height }
+}
 
 export function ScannerScreen() {
   const navigate = useNavigate()
@@ -23,6 +38,7 @@ export function ScannerScreen() {
   const [error, setError] = useState<string | null>(null)
   const [notFoundCode, setNotFoundCode] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const role = useAuthStore((state) => state.userInfo?.role)
 
   const handleCode = useCallback(
     async (code: string) => {
@@ -57,7 +73,7 @@ export function ScannerScreen() {
         setCameraError(null)
         await scanner.start(
           { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 250, height: 250 } },
+          { fps: 10, qrbox: scanBoxSize() },
           (decodedText) => {
             void handleCode(decodedText)
           },
@@ -106,20 +122,19 @@ export function ScannerScreen() {
         </div>
       </div>
       <Card>
-        <p className="muted scanner-intro">
-          При открытии сканера запрашивается доступ к камере. Наведите камеру на штрих-код или
-          введите его вручную. После скана откроется карточка товара.
-        </p>
         <div id={SCANNER_ELEMENT_ID} className="scanner-view" />
         {cameraError && <Alert type="warning">{cameraError}</Alert>}
         <form className="stack scanner-form" onSubmit={handleSubmit}>
           <label className="field">
-            <span className="field__label">Ручной ввод штрих-кода</span>
+            <span className="field__label">Ручной ввод</span>
             <Input
               value={manualCode}
-              onChange={(event) => setManualCode(event.target.value)}
-              placeholder="Например, 4600000000001"
+              onChange={(event) => setManualCode(event.target.value.replace(/\D/g, ''))}
               inputMode="numeric"
+              pattern="[0-9]+"
+              autoComplete="off"
+              title="Только цифры"
+              placeholder='Поиск'
             />
           </label>
           <Button className="btn--highlight" type="submit" disabled={busy || manualCode.trim() === ''}>
@@ -128,15 +143,17 @@ export function ScannerScreen() {
         </form>
         {busy && <Spinner label="Ищем товар…" />}
         {error && <Alert type="error">{error}</Alert>}
-        {notFoundCode !== null && (
+        {notFoundCode !== null && role !== 'storekeeper' && (
           <Alert type="warning">
-            Товар с кодом {notFoundCode} не найден. Можно принять его как новый.
-            <Button
-              variant="ghost"
-              onClick={() => navigate(`/inventory?barcode=${encodeURIComponent(notFoundCode)}&operation=receiving`)}
-            >
-              Принять товар
-            </Button>
+            <div className="not-found-alert">
+              <span>Товар с кодом {notFoundCode} не найден. Можно принять его как новый.</span>
+              <Button
+                className="btn--highlight"
+                onClick={() => navigate(`/inventory?barcode=${encodeURIComponent(notFoundCode)}&operation=receiving`)}
+              >
+                Принять товар
+              </Button>
+            </div>
           </Alert>
         )}
       </Card>
